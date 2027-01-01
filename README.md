@@ -4,7 +4,7 @@
 
 مؤشر ماوس أسود بحافة بيضاء لويندوز 11، مع تأثير حركة، وشاشة تنخفض مكان الضغط، وقائمة دائرية من الزجاج السائل. منطقه ورسم المؤشر مكتوب بلغة [Blood](https://github.com/anomalyco/blood)، وطبقة ويندوز بلغة C++‎.
 
-**التشغيل:** افتح آخر تشغيل ناجح في صفحة Actions، ونزّل `frost-pointer`، وشغّل الملف. ما يحتاج تثبيت. إذا عندك إضافة Frost Dark Pointer في Windhawk، أوقفها أول.
+**التشغيل:** نزّل `frost-pointer.exe` من [Releases](https://github.com/PanDuroDev/frost-pointer/releases/latest) وشغّله. ما يحتاج تثبيت. إذا عندك إضافة Frost Dark Pointer في Windhawk، أوقفها أول.
 
 **القائمة الدائرية:** اضغط Ctrl مع كلك يسار فوق أي برنامج:
 
@@ -24,7 +24,7 @@
 
 A black mouse pointer with a white edge for Windows 11, with motion blur, a screen that sinks in where it is pressed, and a ring menu of liquid glass. Its logic and the drawing of the pointers are written in [Blood](https://github.com/anomalyco/blood), the Windows side in C++.
 
-Ctrl + left click opens the ring: pictures of a window or an area, text and colours from the screen, a floating window, keep on top, minimise, close, mute, play, your own sites; the wheel changes the volume of the app. The icon next to the clock has the settings. Programs that bring pointers of their own keep those.
+Ctrl + left click opens the ring: pictures of a window or an area, text and colours from the screen, a floating window, keep on top, minimise, close, mute, play, your own sites; the wheel changes the volume of the app. The icon next to the clock has the settings. Download it from [Releases](https://github.com/PanDuroDev/frost-pointer/releases/latest). Programs that bring pointers of their own keep those.
 
 - `frost/` – drawing, motion, blur and the pointer logic, with tests. Plain Blood, no access to anything outside.
 - `app/main.blood` – the program. `host.cpp` is what it asks Windows for; every other tool has a file of its own.
