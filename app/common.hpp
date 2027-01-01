@@ -69,7 +69,8 @@ static void Log(PCWSTR format, ...) {
 enum { kMenuCtrl = 1, kMenuShift = 2, kMenuAlt = 4, kMenuRight = 8 };
 struct Settings {
     bool pushScreen = true, bothButtons = false, skipFullscreen = true, transitions = true, pressPointer = true, blur = true;
-    int menu = kMenuCtrl, language = 0;  // language: 0 automatic, 1 Arabic, 2 English
+    bool white = false;
+    int menu = kMenuCtrl, ringHide = 0, language = 0;  // language: 0 automatic, 1 Arabic, 2 English
     float dent = .15f, dentSize = 118, size = 1, blurStrength = .5f, blurLength = .04f, blurSpeed = 16, menuSize = 1;
 } g_settings;
 
@@ -106,6 +107,8 @@ static void LoadSettings() {
     s.blurLength = num(L"blurTime", 40, 10, 120) / 1000;
     s.blurSpeed = num(L"blurFrom", 16, 3, 200);
     s.menuSize = num(L"menuSize", 100, 70, 200) / 100;
+    s.white = Setting(L"white", 0);
+    s.ringHide = Setting(L"ringHide", Setting(L"hidden", 0));
     s.menu = Setting(L"menu", kMenuCtrl) & 15;
     s.language = (int)num(L"language", 0, 0, 2);
     g_settings = s;
@@ -175,7 +178,12 @@ struct Sample { double x, y, t; };
 static HANDLE g_wake;
 static std::atomic<bool> g_otherPointers;  // Windows has been given others than it had
 static HWND g_menuWindow;
-static std::atomic<bool> g_quit, g_reload, g_screenChanged;
+static std::atomic<bool> g_quit, g_reload, g_wishes, g_screenChanged;
+static HWND g_host;
+static HICON g_icon;
+static std::atomic<HWND> g_panel, g_panelGlass;  // the settings, and the glass that shows them
+
+#define FP_VERSION L"1.2.0"
 static std::atomic<int> g_held, g_presses;
 static std::atomic<double> g_movedAt;
 static SRWLOCK g_pathLock = SRWLOCK_INIT;

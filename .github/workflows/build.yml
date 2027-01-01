@@ -35,7 +35,10 @@ jobs:
       - name: Check
         run: blood check
       - name: Test
-        run: blood test frost
+        run: |
+          blood test frost
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood test frost --seeds 0:300
       - name: Build
         run: |
           New-Item -ItemType Directory -Force out, pictures | Out-Null
@@ -83,3 +86,16 @@ jobs:
         with:
           name: frost-pointer
           path: out/frost-pointer.exe
+  quick:
+    if: github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04 # v1
+        with:
+          blood-version-file: workspace.blood
+      - run: blood test frost
+      - run: blood test frost --seeds 0:300

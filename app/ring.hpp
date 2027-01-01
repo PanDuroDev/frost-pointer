@@ -580,7 +580,7 @@ class RingMenu {
         bool early = waiting || Now() - openedAt < .15;  // the ring is only just coming out: nothing has a place yet
         std::vector<int> before = order;
         order.clear();
-        int hidden = Setting(L"hidden", 0);
+        int hidden = g_settings.ringHide;
         for (int i = 0; i < aCount; i++)
             if (can[i] && !(hidden & (1 << i))) order.push_back(i);
         if (order.empty()) order.push_back(aShot);  // always leave a way to take a picture

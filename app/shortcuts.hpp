@@ -1,7 +1,8 @@
 #pragma once
 // Owned by the input thread. Keep a key's id stable even when its tool changes.
 enum { kLeftHalf = aCount, kRightHalf, kCenter, kTools, kFirstKey = 500 };
-static int bindings[kTools]{};
+static constexpr UINT FP_BIND = WM_APP + 80;
+static std::atomic<int> bindings[kTools]{};
 enum { kNoEffects = 1, kNoKeys = 2 };
 static std::atomic<bool> g_paused;
 static std::atomic<int> g_excluded;
@@ -78,7 +79,7 @@ static bool Bind(HWND window, int tool, int key, bool save) {
 static bool LaunchTool(int tool, POINT p) {
     if ((g_excluded & kNoKeys) || tool < 0 || tool >= kTools || !g_menuWindow || MenuOpen()) return false;
     HWND below = GetAncestor(WindowFromPoint(p), GA_ROOT);
-    if (IsSystemPanel(below) || IsClass(below, L"FrostPointerColor") || IsClass(below, L"FrostPointerArea") ||
+    if ((below && below == g_panel) || IsSystemPanel(below) || IsClass(below, L"FrostPointerColor") || IsClass(below, L"FrostPointerArea") ||
         (g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)))) return false;
     return PostMessageW(g_menuWindow, MENU_TOOL, tool, MAKELPARAM(p.x, p.y));
 }
