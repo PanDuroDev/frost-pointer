@@ -536,7 +536,18 @@ int wmain(int count, wchar_t** args) {
         RECT r, s;
         GetWindowRect(panel, &r);
         POINT head{(r.left + r.right) / 2, r.top + 20};
-        Move(head), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(head, {head.x - 260, head.y - 90}), Mouse(MOUSEEVENTF_LEFTUP), rest();
+        // The panel samples the grip on mouse-down. Wait for capture before moving on software renderers.
+        auto grab = [&](POINT p) {
+            Move(p);
+            Mouse(MOUSEEVENTF_LEFTDOWN);
+            DWORD thread = GetWindowThreadProcessId(panel, nullptr);
+            WaitFor(5000, [&] {
+                GUITHREADINFO info{sizeof info};
+                return GetGUIThreadInfo(thread, &info) && info.hwndCapture == panel;
+            });
+            SendMessageTimeoutW(panel, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, nullptr);
+        };
+        grab(head), Glide(head, {head.x - 260, head.y - 90}), Mouse(MOUSEEVENTF_LEFTUP), rest();
         GetWindowRect(panel, &s);
         Check("it is moved by its head", s.left == r.left - 260 && s.top == r.top - 90 && s.right - s.left == r.right - r.left, std::to_string(s.left - r.left) + " " + std::to_string(s.top - r.top));
         Shoot(L"settings-moved");
@@ -548,7 +559,7 @@ int wmain(int count, wchar_t** args) {
         GetWindowRect(panel, &s);
         Check("and small again", s.right - s.left == r.right - r.left);
         POINT corner{s.right - 2, s.bottom - 2};
-        Move(corner), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(corner, {corner.x + 120, corner.y + 60}), Mouse(MOUSEEVENTF_LEFTUP), rest();
+        grab(corner), Glide(corner, {corner.x + 120, corner.y + 60}), Mouse(MOUSEEVENTF_LEFTUP), rest();
         GetWindowRect(panel, &r);
         Check("its corner makes it larger", abs((r.right - r.left) - (s.right - s.left) - 120) < 3, std::to_string(r.right - r.left - s.right + s.left));
         Click(spot(Panel::kDown));
