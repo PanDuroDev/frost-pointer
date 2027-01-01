@@ -2,7 +2,7 @@
 // The ring: a menu around the pointer with actions for the app that was clicked
 
 enum Action { aShot, aArea, aText, aColor, aMini, aMin, aClose, aPin, aMute, aPlay, aSites, aCount, gBigger, gSmaller, gBack };
-enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT, MENU_WARM };
+enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT, MENU_WARM, MENU_TOOL };
 
 // The mouse hook may only keep clicks back while the ring is really there. It asks for the ring and the ring answers; while it
 // is open it says so again and again. Without a fresh answer every click goes where it belongs.
@@ -297,8 +297,10 @@ MediaSession Target::Player() const {
     return media;
 }
 
+#include "picture.hpp"
+
 // The window itself, also where others cover it; the whole screen for the desktop
-static bool Capture(const Target& target) {
+static bool Capture(const Target& target, bool& cancelled) {
     RECT whole{}, seen{};
     if (target.app) {
         if (!GetWindowRect(target.window, &whole)) return false;
@@ -347,6 +349,11 @@ static bool Capture(const Target& target) {
     DeleteDC(dc);
     ReleaseDC(nullptr, screen);
     if (!ok) return false;
+
+    if (Setting(L"editPicture", 0) && !PictureEditor{picture, cw, ch}.Run(target.monitor)) {
+        cancelled = true;
+        return false;
+    }
 
     // as a PNG into Pictures\Screenshots
     ComPtr<IWICImagingFactory> wic;

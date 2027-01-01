@@ -214,6 +214,10 @@ int wmain(int count, wchar_t** args) {
     Sleep(1000);
     printf("screen %dx%d (%ld)\n", GetSystemMetrics(0), GetSystemMetrics(1), changed);
     SaveSetting(L"language", 2);
+    SaveSetting(L"shortcut11", VK_XBUTTON2);
+    SaveSetting(L"shortcut7", 'J');
+    SaveSetting(L"shortcut3", VK_XBUTTON1);
+    Check("invalid shortcuts are ignored", !ValidKey(VK_ESCAPE) && !ValidKey(VK_LBUTTON));
     WriteSites(L"https://youtube.com\nhttps://github.com\n");
 
     std::wstring line = L"\"" + Myself() + L"\" page";
@@ -228,6 +232,41 @@ int wmain(int count, wchar_t** args) {
     WaitFor(5000, [] { return g_ring && g_menuWindow; });
     Sleep(1500);
     POINT at{520, 400};
+
+    // the same tools without the ring
+    Move(at);
+    auto pin = [] {
+        Key(VK_CONTROL, true), Key(VK_MENU, true), Key('J', true);
+        Key('J', false), Key(VK_MENU, false), Key(VK_CONTROL, false);
+    };
+    pin();
+    Check("shortcut pins the window under the pointer", WaitFor(1500, [&] { return GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST; }) >= 0);
+    pin();
+    Check("shortcut unpins it", WaitFor(1500, [&] { return !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST); }) >= 0);
+    Mouse(MOUSEEVENTF_XDOWN, 0, 0, XBUTTON1);
+    Mouse(MOUSEEVENTF_XUP, 0, 0, XBUTTON1);
+    Check("side button opens the picker", WaitFor(3000, [] { return FindWindowW(L"FrostPointerColor", nullptr) != nullptr; }) >= 0);
+    Sleep(500);
+    Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
+    Sleep(2000);
+
+    RECT beforeSnap{};
+    GetWindowRect(page, &beforeSnap);
+    Move(at);
+    Mouse(MOUSEEVENTF_XDOWN, 0, 0, XBUTTON2);
+    Mouse(MOUSEEVENTF_XUP, 0, 0, XBUTTON2);
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    Check("second side button fills the left half", WaitFor(2000, [&] {
+        RECT r{};
+        return GetWindowRect(page, &r) && r.left == work.left && r.right == (work.left + work.right) / 2;
+    }) >= 0);
+    MoveWindow(page, beforeSnap.left, beforeSnap.top, beforeSnap.right - beforeSnap.left, beforeSnap.bottom - beforeSnap.top, TRUE);
+    SaveSetting(L"hidden", 1 << aMini);
+    Check("hide one tool", OpenRing(at) && std::find(g_ring->order.begin(), g_ring->order.end(), aMini) == g_ring->order.end());
+    Click({1200, 700});
+    WaitFor(1500, [] { return !g_ring->shown; });
+    SaveSetting(L"hidden", 0);
 
     // the ring
     Check("Ctrl and a click open the ring", OpenRing(at), g_ring->target ? Utf8(g_ring->target->name) : "");
@@ -269,6 +308,32 @@ int wmain(int count, wchar_t** args) {
     bool there = WaitFor(4000, [&] { HANDLE f = FindFirstFileW(wanted.c_str(), &found); if (f != INVALID_HANDLE_VALUE) FindClose(f); return f != INVALID_HANDLE_VALUE && IsClipboardFormatAvailable(CF_DIB); }) >= 0;
     Check("a picture of the window is saved and copied", used && there && WaitFor(3000, [] { return g_ring->note == Say().saved; }) >= 0, Utf8(found.cFileName) + ", " + std::to_string(found.nFileSizeLow) + " bytes; " + Said());
     Sleep(1800);
+
+    // edits happen before either copy is made
+    {
+        std::vector<DWORD> pixels{1, 2, 3, 4, 5, 6};
+        int width = 3, height = 2;
+        PictureEditor picture{pixels, width, height};
+        picture.Change(PictureEditor::crop, {1, 0, 3, 2});
+        Check("crop keeps the selected columns", width == 2 && height == 2 && pixels == std::vector<DWORD>{2, 3, 5, 6});
+        picture.Change(PictureEditor::cover, {0, 0, 1, 2});
+        Check("black out removes the pixels", pixels == std::vector<DWORD>{0xFF000000, 3, 0xFF000000, 6});
+        picture.Change(PictureEditor::undo, {});
+        Check("undo restores the crop", pixels == std::vector<DWORD>{2, 3, 5, 6});
+    }
+    ClearClipboard();
+    SaveSetting(L"editPicture", 1);
+    HWND editorWindow = nullptr;
+    Check("open the picture before saving", Use(at, aShot) && WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    if (editorWindow) {
+        SetForegroundWindow(editorWindow);
+        Sleep(300);
+        Shoot(L"picture");
+        Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
+        Check("cancel leaves the clipboard alone", WaitFor(1500, [&] { return !IsWindow(editorWindow); }) >= 0 && !IsClipboardFormatAvailable(CF_DIB));
+    }
+    SaveSetting(L"editPicture", 0);
+    Check("RGB uses red first", ColorText(0x409CFF, true) == L"rgb(64, 156, 255)");
 
     // a colour
     ClearClipboard();

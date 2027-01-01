@@ -10,6 +10,8 @@ struct Option { PCWSTR key, ar, en; int standard; std::vector<Choice> choices; }
 
 static const std::vector<Option>& Options() {
     static const std::vector<Option> all = {
+        {L"editPicture", L"تحرير لقطة النافذة أو الشاشة قبل الحفظ", L"Edit window or screen capture before saving", 0, {}},
+        {L"rgb", L"نسخ اللون بصيغة RGB", L"Copy colors as RGB", 0, {}},
         {L"blur", L"تأثير الحركة", L"Motion blur", 1, {}},
         {L"pushScreen", L"انخفاض الشاشة مع الضغط", L"Press the screen in", 1, {}},
         {L"bothButtons", L"الانخفاض مع الزر الأيمن أيضاً", L"The right button presses it too", 0, {}},
@@ -75,6 +77,13 @@ static void Quit() {
     if (g_menuWindow) PostMessageW(g_menuWindow, WM_NULL, 0, 0);
 }
 
+static std::wstring KeyLabel(int key, bool ar) {
+    if (!key) return ar ? L"إيقاف" : L"Off";
+    if (key == VK_XBUTTON1) return ar ? L"زر الماوس الجانبي الأول" : L"Mouse back";
+    if (key == VK_XBUTTON2) return ar ? L"زر الماوس الجانبي الثاني" : L"Mouse forward";
+    return std::wstring(L"Ctrl + Alt + ") + (WCHAR)key;
+}
+
 static void ShowTrayMenu(HWND window) {
     enum { mClose = 1, mStart = 2, mFirst = 100 };
     bool ar = UseArabic();
@@ -99,6 +108,25 @@ static void ShowTrayMenu(HWND window) {
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, ar ? o.ar : o.en);
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    HMENU keys = CreatePopupMenu(), visible = CreatePopupMenu();
+    PCWSTR layouts[] = {ar ? L"النصف الأيسر" : L"Left half", ar ? L"النصف الأيمن" : L"Right half", ar ? L"توسيط النافذة" : L"Center window"};
+    int hidden = Setting(L"hidden", 0);
+    for (int i = 0; i < kTools; i++) {
+        PCWSTR name = i < aCount ? Say().action[i] : layouts[i - aCount];
+        if (i < aCount) AppendMenuW(visible, MF_STRING | (hidden & (1 << i) ? 0 : MF_CHECKED), 300 + i, name);
+        HMENU sub = CreatePopupMenu();
+        for (int k = 0; k <= 'Z'; k++) {
+            if (!ValidKey(k)) continue;
+            int owner = BoundTool(k);
+            UINT flags = k == bindings[i] ? MF_CHECKED : owner >= 0 ? MF_GRAYED : MF_STRING;
+            AppendMenuW(sub, flags, 1000 + i * 100 + k, KeyLabel(k, ar).c_str());
+        }
+        std::wstring label = name;
+        if (bindings[i]) label += L"\t" + KeyLabel(bindings[i], ar);
+        AppendMenuW(keys, MF_POPUP, (UINT_PTR)sub, label.c_str());
+    }
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)keys, ar ? L"اختصارات الأدوات" : L"Tool shortcuts");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)visible, ar ? L"أدوات القائمة الدائرية" : L"Show in ring");
     bool starts = StartsWithWindows();
     AppendMenuW(menu, MF_STRING | (starts ? MF_CHECKED : 0), mStart, ar ? L"يشتغل مع ويندوز" : L"Start with Windows");
     AppendMenuW(menu, MF_STRING, mClose, ar ? L"إغلاق Frost Pointer" : L"Close Frost Pointer");
@@ -107,7 +135,13 @@ static void ShowTrayMenu(HWND window) {
     SetForegroundWindow(window);
     int got = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0), at.x, at.y, 0, window, nullptr);
     DestroyMenu(menu);
-    if (got == mClose) Quit();
+    if (got >= 1000) {
+        if (!Bind(window, (got - 1000) / 100, got % 100, true))
+            MessageBoxW(window, ar ? L"تعذّر تعيين الاختصار" : L"Could not assign shortcut", L"Frost Pointer", MB_ICONWARNING);
+        WatchClicks();
+    }
+    else if (got >= 300 && got < 300 + aCount) SaveSetting(L"hidden", hidden ^ (1 << (got - 300)));
+    else if (got == mClose) Quit();
     else if (got == mStart) StartWithWindows(!starts);
     else if (got >= mFirst && got < mFirst + (int)picks.size()) SaveSetting(picks[got - mFirst].first, picks[got - mFirst].second);
 }

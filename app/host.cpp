@@ -13,6 +13,7 @@
 #include "color.hpp"
 #include "area.hpp"
 #include "mini.hpp"
+#include "shortcuts.hpp"
 #include "ring.hpp"
 #include "menu.hpp"
 #include "tray.hpp"
@@ -92,6 +93,11 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
             g_screenChanged = g_reload = true;
             SetEvent(g_wake);
             break;
+        case WM_HOTKEY: {
+            POINT p;
+            if (GetCursorPos(&p)) LaunchTool(BoundTool((int)wp - kFirstKey), p);
+            return 0;
+        }
         case FP_TRAY:
             if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) ShowTrayMenu(window);
             return 0;
@@ -117,6 +123,12 @@ static DWORD WINAPI Listen(void* ready) {
     // the keyboard only to know when Ctrl, Shift or Alt goes down
     RAWINPUTDEVICE devices[] = {{1, 2, RIDEV_INPUTSINK, g_host}, {1, 6, RIDEV_INPUTSINK, g_host}};
     if (g_host && !RegisterRawInputDevices(devices, 2, sizeof *devices)) DestroyWindow(g_host), g_host = nullptr;
+    if (g_host) {
+        for (int i = 0; i < kTools; i++)
+            if (!Bind(g_host, i, Setting((L"shortcut" + std::to_wstring(i)).c_str(), 0), false))
+                Log(L"Shortcut unavailable for tool %d", i);
+        WatchClicks();
+    }
     SetEvent((HANDLE)ready);
     if (!g_host) return 1;
     for (bool on = true; on;) {

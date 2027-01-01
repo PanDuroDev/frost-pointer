@@ -32,6 +32,11 @@ public static class Live {
     public static void Init() { SetProcessDPIAware(); timeBeginPeriod(1); }
     public static void Move(double x, double y) { Send(0x8001, x, y); }
     [DllImport("user32")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern bool WritePrivateProfileStringW(string section, string key, string value, string path);
+    public static void Picker() {
+        foreach (byte key in new byte[] { 0x11, 0x12, 0x4a }) keybd_event(key, 0, 0, IntPtr.Zero);
+        foreach (byte key in new byte[] { 0x4a, 0x12, 0x11 }) keybd_event(key, 0, 2, IntPtr.Zero);
+    }
     public static void Ctrl(bool down) { keybd_event(0x11, 0, down ? 0 : 2, IntPtr.Zero); }
     public static bool Visible(string windowClass) { return IsWindowVisible(FindWindowW(windowClass, null)); }
     public static void Button(bool down) { Send(down ? 2 : 4, 0, 0); }
@@ -161,8 +166,14 @@ Check 'it is quiet at rest' ($cpu -lt 2) "$([math]::Round($cpu,2)) % of one core
 $ms = WaitFor 5000 { $guard.HasExited }
 Check 'it closes and Windows has its own pointer again' ($ms -ge 0 -and [Live]::Arrow() -eq $before) "$ms ms, $([Live]::Arrow())"
 
+$settings = Join-Path $env:LOCALAPPDATA 'FrostPointer/settings.ini'
+[void][Live]::WritePrivateProfileStringW('frost', 'shortcut3', '74', $settings)
 $guard = Start-Process $Exe -PassThru
 [void](WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before })
+[Live]::Picker()
+$ms = WaitFor 4000 { [Live]::Visible('FrostPointerColor') }
+Check 'the executable reads the picker shortcut on restart' ($ms -ge 0) "$ms ms"
+[void][Live]::WritePrivateProfileStringW('frost', 'shortcut3', $null, $settings)
 Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $ms = WaitFor 5000 { $guard.HasExited }
 Check 'the pointer also comes back when it is killed' ($ms -ge 0 -and [Live]::Arrow() -eq $before) "$ms ms, $([Live]::Arrow())"

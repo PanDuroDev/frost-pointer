@@ -2,6 +2,13 @@
 // The colour of any point on the screen: a drop of glass around the pointer that enlarges what is below it, and a smaller one
 // that hangs from it with the name of the colour
 
+static std::wstring ColorText(DWORD color, bool rgb) {
+    WCHAR text[32];
+    if (rgb) swprintf_s(text, L"rgb(%u, %u, %u)", (unsigned)(color >> 16 & 255), (unsigned)(color >> 8 & 255), (unsigned)(color & 255));
+    else swprintf_s(text, L"#%06X", (unsigned)(color & 0xFFFFFF));
+    return text;
+}
+
 class ColorPicker {
     static constexpr int kCells = 11;
     static constexpr float kHalf = 150, kLens = 64, kInside = 53, kDown = 92;
@@ -207,10 +214,9 @@ class ColorPicker {
         ReleaseDC(nullptr, all);
         if (done) {
             static WCHAR note[64];
-            WCHAR hex[12];
-            swprintf_s(hex, L"#%06X", (unsigned)color);
-            swprintf_s(note, L"%s  \u2066%s\u2069", Say().colorCopied, hex);
-            bool good = CopyText(hex);
+            auto value = ColorText(color, Setting(L"rgb", 0));
+            swprintf_s(note, L"%s  \u2066%s\u2069", Say().colorCopied, value.c_str());
+            bool good = CopyText(value);
             Tell(good, good ? note : Say().failed);
         } else if (!ready) Tell(false, Say().failed);
     }

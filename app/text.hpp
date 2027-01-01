@@ -6,12 +6,23 @@ static std::wstring ReadText(const std::vector<DWORD>& pixels, int w, int h) {
     using namespace winrt::Windows::Graphics::Imaging;
     std::wstring best;
     try {
+        // Include the margin in the engine limit, even for a selection across a 5K screen.
+        int limit = (int)OcrEngine::MaxImageDimension();
+        if (limit > 0 && std::max(w, h) > limit) {
+            double scale = (double)limit / std::max(w, h);
+            int x = std::max(1, (int)(w * scale)), y = std::max(1, (int)(h * scale));
+            std::vector<DWORD> smaller((size_t)x * y);
+            for (int j = 0; j < y; j++)
+                for (int i = 0; i < x; i++)
+                    smaller[(size_t)j * x + i] = pixels[((size_t)j * h / y) * w + (size_t)i * w / x];
+            return ReadText(smaller, x, y);
+        }
         winrt::Windows::Storage::Streams::DataWriter writer;
         writer.WriteBytes(winrt::array_view<const uint8_t>((const uint8_t*)pixels.data(), (uint32_t)(pixels.size() * 4)));
         auto picture = SoftwareBitmap::CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat::Bgra8, w, h, BitmapAlphaMode::Ignore);
         // One engine reads one language. Every installed one tries; the one that is at home with the letters it found wins
         double bestScore = 0;
-        for (auto language : OcrEngine::AvailableRecognizerLanguages()) {
+        for (auto language : OcrEngine::AvailableRecognizerLanguages()) try {
             auto engine = OcrEngine::TryCreateFromLanguage(language);
             if (!engine) continue;
             auto result = engine.RecognizeAsync(picture).get();
@@ -42,6 +53,8 @@ static std::wstring ReadText(const std::vector<DWORD>& pixels, int w, int h) {
             }
             double score = arabic ? (own > all * .25 ? own * 2 + all : all * .5) : all;
             if (!text.empty() && score + .1 > bestScore) bestScore = score + .1, best = text;
+        } catch (...) {
+            Log(L"One OCR language failed: %08X", (unsigned)winrt::to_hresult());
         }
     } catch (...) {
         Log(L"Reading text failed: %08X", (unsigned)winrt::to_hresult());

@@ -580,8 +580,10 @@ class RingMenu {
         bool early = waiting || Now() - openedAt < .15;  // the ring is only just coming out: nothing has a place yet
         std::vector<int> before = order;
         order.clear();
+        int hidden = Setting(L"hidden", 0);
         for (int i = 0; i < aCount; i++)
-            if (can[i]) order.push_back(i);
+            if (can[i] && !(hidden & (1 << i))) order.push_back(i);
+        if (order.empty()) order.push_back(aShot);  // always leave a way to take a picture
         // closing is always at the bottom; what belongs to the desktop is a small fan at the top
         int count = (int)order.size(), close = (int)(std::find(order.begin(), order.end(), (int)aClose) - order.begin());
         bool whole = close < count;
@@ -804,6 +806,12 @@ class RingMenu {
         if (sites.empty()) ShowBand(false);
     }
 
+    static void Mute(const std::shared_ptr<Target>& t, bool was) {
+        bool good = !t->sound.empty();
+        for (auto& s : t->sound) if (FAILED(s->SetMute(!was, nullptr))) good = false;
+        Tell(good, t->sound.empty() ? Say().silent : was ? Say().undo[aMute] : Say().action[aMute]);
+    }
+
     void Do(int action) {
         if (action == aSites) {
             LoadFaces();
@@ -824,8 +832,8 @@ class RingMenu {
                 if (!t->app) Hide();
                 Aside([t] {
                     if (!t->app) DwmFlush(), DwmFlush();
-                    bool good = Capture(*t);
-                    Tell(good, good ? Say().saved : Say().failed);
+                    bool cancelled = false, good = Capture(*t, cancelled);
+                    if (!cancelled) Tell(good, good ? Say().saved : Say().failed);
                 });
                 break;
             case aArea:
@@ -854,12 +862,7 @@ class RingMenu {
             case aPin:
                 answer(SetWindowPos(w, was ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS), GetLastError(), was ? Say().undo[aPin] : Say().action[aPin]);
                 break;
-            case aMute: {
-                bool good = !t->sound.empty();
-                for (auto& s : t->sound) if (FAILED(s->SetMute(!was, nullptr))) good = false;
-                Tell(good, t->sound.empty() ? Say().silent : was ? Say().undo[aMute] : Say().action[aMute]);
-                break;
-            }
+            case aMute: Mute(t, was); break;
             case aPlay: TogglePlay(t->media); break;
         }
     }
@@ -951,9 +954,41 @@ class RingMenu {
         return true;
     }
 
+    void Shortcut(int tool, POINT at) {
+        if (open || MenuOpen() || tool < 0 || tool >= kTools) return;
+        if (tool == aSites) {
+            g_menuBeat = Now();
+            g_menuState = kAsked;
+            Open(at);
+            if (open && target->Can(aSites)) Do(aSites);
+            else Close();
+            return;
+        }
+        auto t = std::make_shared<Target>();
+        t->Find(at);
+        if (tool >= aCount) { ArrangeWindow(*t, tool); return; }
+        middle = at;
+        if (tool == aMute || tool == aPlay) {
+            Aside([t, tool] {
+                t->Listen();
+                if (tool == aPlay) t->FindMedia();
+                if (!t->Can(tool)) { Tell(false, Say().failed); return; }
+                if (tool == aPlay) TogglePlay(t->media);
+                else Mute(t, t->On(aMute));
+            });
+            return;
+        }
+        if (!t->Can(tool)) { Tell(false, Say().failed); return; }
+        Hide();
+        target = t;
+        on[tool] = t->On(tool);
+        Do(tool);
+    }
+
     bool Handle(UINT message, WPARAM wp, LPARAM lp) {
         POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         switch (message) {
+            case MENU_TOOL: Shortcut((int)wp, at); return true;
             case MENU_WARM: if (!Busy()) Warm(); return true;
             case MENU_OPEN: Open({(LONG)g_menuX, (LONG)g_menuY}); return true;
             case MENU_DOWN: Down(at); return true;
