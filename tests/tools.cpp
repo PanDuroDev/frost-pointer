@@ -836,11 +836,13 @@ int wmain(int count, wchar_t** args) {
         rest();
         printf("time  one picture of the settings: %.1f ms, of that the writing %.1f\n", self->drawn * 1000, self->inked * 1000);
         ULONG64 c0, c1;
+        Move({60, 800}), rest(), Sleep(700);  // the light goes out when the pointer has left
         QueryProcessCycleTime(GetCurrentProcess(), &c0);
         ULONG64 t0 = __rdtsc();
-        Move({60, 800}), Sleep(3000);
+        Sleep(3000);
         QueryProcessCycleTime(GetCurrentProcess(), &c1);
-        printf("time  the open settings at rest: %.1f %% of a core\n", 100. * (c1 - c0) / (__rdtsc() - t0));
+        double share = 100. * (c1 - c0) / (__rdtsc() - t0);
+        Check("the open settings draw nothing at rest", share < 3, std::to_string(share) + " % of one core");
         Click(spot(Panel::kShut));
         Check("the red button closes it", WaitFor(3000, [&] { return !g_panel && !IsWindow(panel); }) >= 0);
         SaveSetting(L"blurTime", 40), SaveSetting(L"theme", 0);
