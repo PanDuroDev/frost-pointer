@@ -1,5 +1,5 @@
 #pragma once
-// The ring itself: every button is a piece of it
+// Choosing a part of the screen, for a picture or for its text
 
 struct Bounce {  // a spring that goes a little too far
     float x = 0, v = 0;

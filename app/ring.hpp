@@ -1,5 +1,6 @@
 #pragma once
-// The ring itself
+// The ring itself: every button is a piece of it
+
 class RingMenu {
     static constexpr float kSiteIn = 124, kSiteOut = 173, kSiteMiddle = (kSiteIn + kSiteOut) / 2, kSiteStep = .33f, kSiteCorner = 11, kSitePill = 200;  // the second bar
     static constexpr float kHalf = 272, kInner = 53, kOuter = 117, kMiddle = (kInner + kOuter) / 2, kPill = 149, kGap = 8, kCorner = 14;  // before scaling

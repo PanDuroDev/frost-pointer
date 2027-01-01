@@ -37,3 +37,6 @@ static BOOL CALLBACK BringBackOne(HWND w, LPARAM) {
         RemovePropW(w, L"FrostPointerGlass");
     }
     return TRUE;
+}
+
+static void BringAllBack() { EnumWindows(BringBackOne, 0); }

@@ -1,6 +1,5 @@
 #pragma once
 // The floating window: a live picture of an app, its frame and its bar of glass
-static void BringAllBack() { EnumWindows(BringBackOne, 0); }
 
 class MiniWindow {
     enum { bPlay, bSmaller, bBigger, bBack, bClose, bCount };

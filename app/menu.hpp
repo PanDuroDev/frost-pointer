@@ -1,5 +1,6 @@
 #pragma once
 // The thread of the ring, and the mouse hook that gives it its clicks
+
 // Messages go to the window, not to the thread: those to a thread get lost when something inside it waits for messages
 static RingMenu* g_ring;
 static LRESULT CALLBACK MenuProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
