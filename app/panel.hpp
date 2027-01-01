@@ -560,6 +560,7 @@ class Panel {
     bool Draw(bool shapesToo) {
         if (!Canvas()) return false;
         if (shapesToo) {
+            double began = Now();
             low.clear(), high.clear(), spots.clear();
             if (!below.Begin(gw, gh) || !above.Begin(gw, gh)) return false;
             auto home = D2D1::Matrix3x2F::Translation(M, M) * D2D1::Matrix3x2F::Scale(scale, scale);
@@ -569,6 +570,7 @@ class Panel {
             Side();
             if (high.size() > 40) high.resize(40);
             bool a = below.End(inkBelow.data()), b = above.End(inkAbove.data());
+            inked = Now() - began;
             if (!a || !b) { signs.clear(), shapes.clear(); return false; }
         }
         if (!body.Ready(gw, gh) || !lens.Ready(gw, gh)) return false;
@@ -645,7 +647,8 @@ class Panel {
     float was = -1;
     bool starts = false;
     std::atomic<bool> calm = false;  // nothing moves
-    double drawn = 0;  // how long the last picture took
+    std::atomic<unsigned> turns = 0;
+    double drawn = 0, inked = 0;  // how long the last picture took, and the drawing on it
 
     void Gone() {
         leaving = false, was = -1;
@@ -934,7 +937,9 @@ class Panel {
                 if (m.message == WM_QUIT) goto done;
                 TranslateMessage(&m), DispatchMessageW(&m);
             }
-            if (!(calm = !Live())) pace.Wait();
+            bool live = Live();
+            calm = !live, turns++;
+            if (live) pace.Wait();
             else if (IsWindow(window)) MsgWaitForMultipleObjectsEx(0, nullptr, IsIconic(window) ? INFINITE : 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     done:

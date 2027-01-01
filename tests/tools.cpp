@@ -581,7 +581,11 @@ int wmain(int count, wchar_t** args) {
         };
         auto still = [&] { return g_panel == panel && IsWindowVisible(g_panelGlass); };
         // until everything has come to rest: this computer draws without a graphics card
-        auto rest = [&] { Sleep(120), WaitFor(9000, [&] { return !IsWindow(panel) || self->calm.load(); }), Sleep(60); };
+        auto rest = [&] {
+            Sleep(60);
+            unsigned from = self->turns;  // one round for what was just clicked, one more to see that nothing came of it
+            WaitFor(15000, [&] { return !IsWindow(panel) || (self->turns - from > 3 && self->calm); });
+        };
         rest();
         Shoot(L"settings-pointer");
         Click(spot(Panel::kPage + 1)), Move({60, 800}), rest();
@@ -657,13 +661,12 @@ int wmain(int count, wchar_t** args) {
         GetWindowRect(panel, &r);
         Check("its corner makes it larger", abs((r.right - r.left) - (s.right - s.left) - 120) < 3, std::to_string(r.right - r.left - s.right + s.left));
         Click(spot(Panel::kDown));
-        Check("the yellow button puts it away", WaitFor(2000, [&] { return IsIconic(panel) && !IsWindowVisible(g_panelGlass); }) >= 0);
+        Check("the yellow button puts it away", WaitFor(8000, [&] { return IsIconic(panel) && !IsWindowVisible(g_panelGlass); }) >= 0);
         Sleep(400);
         PostMessageW(g_host, FP_TRAY, 1, WM_LBUTTONUP);
-        Check("and the icon brings it back", WaitFor(3000, [&] { return !IsIconic(panel) && IsWindowVisible(g_panelGlass); }) >= 0);
-        Sleep(700);
+        Check("and the icon brings it back", WaitFor(8000, [&] { return !IsIconic(panel) && IsWindowVisible(g_panelGlass); }) >= 0);
         rest();
-        printf("time  one picture of the settings: %.1f ms\n", self->drawn * 1000);
+        printf("time  one picture of the settings: %.1f ms, of that the writing %.1f\n", self->drawn * 1000, self->inked * 1000);
         ULONG64 c0, c1;
         QueryProcessCycleTime(GetCurrentProcess(), &c0);
         ULONG64 t0 = __rdtsc();
