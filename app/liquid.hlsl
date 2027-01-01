@@ -71,11 +71,14 @@ float4 shade(float2 pos) {
     float room = smoothstep(2, 34, min(rest.x, rest.y));
     shadow *= room, fog *= room;
 
+    // most of the picture is no glass: nothing has to be looked up there
+    float3 c = 0;
+    [branch] if (in_ > 0) {
     float edge = pow(1 - saturate(deep / 15), 2.2);
     float4 tint = tints.SampleLevel(smp, uv, 0);
     float clear = saturate(-tint.a);                  // a pane to look through
     float2 at = pos.xy + n * edge * lerp(20, 7, clear) * scale;       // light from further out is bent in at the rim
-    float3 c = through(at, (lerp(9, 2.5, edge) * scale + soft) * (1 - clear));
+    c = through(at, (lerp(9, 2.5, edge) * scale + soft) * (1 - clear));
     float grey = dot(c, float3(.299, .587, .114));
     c = lerp(grey.xxx, c, 1.35 - .35 * clear);
     c = lerp(c, tint.rgb, max(tint.a, 0) * (1 - .30 * edge));
@@ -84,6 +87,7 @@ float4 shade(float2 pos) {
     float rim = exp(-pow((deep - 1.1) / 1.0, 2)), glow = exp(-deep / 5);
     c += rim * (.20 + .75 * pow(saturate(light), 1.5) + .42 * pow(saturate(-light), 2.5));
     c += glow * .13 * pow(saturate(light), 2);
+    }
 
     float4 mark = 0;
     if (soft < 1.3) mark = ink.SampleLevel(smp, uv, 0);
