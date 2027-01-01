@@ -14,11 +14,13 @@ pub struct Trail {
     vx: f64
     vy: f64
     sure: f64
+    /// How long it has to be for one picture to touch the next.
+    joined: f64
     knots: Vec<Sample>
 }
 
 pub fn Trail.new() -> Trail {
-    Trail { ease: 0.0, reach: 0.0, shown: false, fast_at: -10.0, was: Sample { x: 0.0, y: 0.0, t: -10.0 }, vx: 0.0, vy: 0.0, sure: 0.0, knots: [] }
+    Trail { ease: 0.0, reach: 0.0, shown: false, fast_at: -10.0, was: Sample { x: 0.0, y: 0.0, t: -10.0 }, vx: 0.0, vy: 0.0, sure: 0.0, joined: 0.0, knots: [] }
 }
 
 /// How much of the way to a new value to go in `dt` seconds: the same on a slow screen and on a fast one.
@@ -34,6 +36,7 @@ pub fn Trail.follow(mut tr: Trail, samples: [Sample], x: f64, y: f64, now: f64, 
     if !tr.shown {
         tr.ease = 0.0
         tr.reach = 0.0
+        tr.joined = 0.0
     }
     let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
     tr.ease += (target - tr.ease) * toward(dt, if target > tr.ease { 55.0 } else { 17.0 })
@@ -55,8 +58,9 @@ pub fn Trail.follow(mut tr: Trail, samples: [Sample], x: f64, y: f64, now: f64, 
     tr.shown = path.len() > 1 && length > 0.5 && now - tr.fast_at < 0.03
     if !tr.shown { return false }
     // at least back to where it was in the picture before, or a fast movement would fall into separate pictures
-    let joined = moved * 1.1 * std.f64.min(1.0, span / SPAN)
-    tr.reach = std.f64.min(length, std.f64.max(streak(length, size, span) * tr.ease, joined))
+    // (pictures never come quite evenly: the longest step counts, and is only slowly forgotten)
+    tr.joined = std.f64.max(moved * 1.1 * std.f64.min(1.0, span / SPAN), tr.joined * (1.0 - toward(dt, 4.0)))
+    tr.reach = std.f64.min(length, std.f64.max(streak(length, size, span) * tr.ease, tr.joined))
     lead(mut path, tr.vx, tr.vy, tr.sure)
     true
 }

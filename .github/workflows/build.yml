@@ -38,7 +38,7 @@ jobs:
         run: |
           blood test frost
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          blood test frost --seeds 0:400
+          blood test frost --seeds 0:2000
       - name: Build
         run: |
           New-Item -ItemType Directory -Force out, pictures | Out-Null
@@ -98,4 +98,4 @@ jobs:
         with:
           blood-version-file: workspace.blood
       - run: blood test frost
-      - run: blood test frost --seeds 0:400
+      - run: blood test frost --seeds 0:2000

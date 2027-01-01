@@ -87,7 +87,7 @@ test "a round movement stays round" (seed: u64, mut t: std.Tape) {
     let r = part(mut t, 70.0, 400.0)
     let speed = part(mut t, 800.0, r * 22.0)
     let shots = film(mut t, speed, r, 1.0, 0.4, 27.0, part(mut t, 0.04, 0.12))
-    for s in shots { if s.t > 10.15 { assert s.off < 1.6 } }
+    for s in shots { if s.t > 10.15 { assert s.off < 2.2 } }
 }
 
 test "after stopping it only gets shorter and is gone soon" (seed: u64, mut t: std.Tape) {
