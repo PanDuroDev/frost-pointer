@@ -1,0 +1,393 @@
+// Uses every tool of the ring the way a person does: a real mouse, a real keyboard and a real window of another program.
+// Saves a picture of every step. Only for GitHub's computers: it clicks, types, copies and takes pictures of the screen.
+#include "../app/host.cpp"
+
+static int g_bad;
+static std::wstring g_out;
+
+static std::string Utf8(const std::wstring& s) {
+    std::string r(s.size() * 3 + 1, 0);
+    r.resize(std::max(0, WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), (int)r.size(), nullptr, nullptr)));
+    return r;
+}
+
+static void Check(const char* name, bool ok, const std::string& detail = "") {
+    printf("%s  %s  (%s)\n", ok ? "ok  " : "FAIL", name, detail.c_str());
+    fflush(stdout);
+    if (!ok) g_bad++;
+}
+
+template <class F> static int WaitFor(int ms, F what) {
+    double from = Now();
+    while ((Now() - from) * 1000 < ms) {
+        if (what()) return (int)((Now() - from) * 1000);
+        Sleep(5);
+    }
+    return -1;
+}
+
+static void Mouse(DWORD flags, int x = 0, int y = 0, int data = 0) {
+    INPUT i{};
+    i.type = INPUT_MOUSE;
+    i.mi.dwFlags = flags;
+    i.mi.mouseData = (DWORD)data;
+    i.mi.dx = MulDiv(x, 65535, GetSystemMetrics(SM_CXSCREEN) - 1);
+    i.mi.dy = MulDiv(y, 65535, GetSystemMetrics(SM_CYSCREEN) - 1);
+    if (!SendInput(1, &i, sizeof i)) Check("the mouse can be moved", false);
+}
+static void Move(POINT p) { Mouse(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, p.x, p.y); Sleep(30); }
+static void Glide(POINT a, POINT b) {
+    for (int i = 0; i <= 20; i++) Move({a.x + (b.x - a.x) * i / 20, a.y + (b.y - a.y) * i / 20});
+}
+static void Key(WORD key, bool down) {
+    INPUT i{};
+    i.type = INPUT_KEYBOARD;
+    i.ki.wVk = key;
+    i.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+    SendInput(1, &i, sizeof i);
+    Sleep(30);
+}
+static void Type(PCWSTR text) {
+    for (; *text; text++)
+        for (DWORD up : {0ul, (DWORD)KEYEVENTF_KEYUP}) {
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            i.ki.wScan = *text;
+            i.ki.dwFlags = KEYEVENTF_UNICODE | up;
+            SendInput(1, &i, sizeof i);
+            Sleep(8);
+        }
+}
+static void Click(POINT p) {
+    Move(p);
+    Sleep(150);
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    Sleep(60);
+    Mouse(MOUSEEVENTF_LEFTUP);
+}
+
+// The windows of this program keep themselves out of pictures. For one picture they are let in
+static BOOL CALLBACK LetIn(HWND w, LPARAM in) {
+    DWORD pid;
+    GetWindowThreadProcessId(w, &pid);
+    WCHAR name[64] = L"";
+    GetClassNameW(w, name, 64);
+    if (pid == GetCurrentProcessId() && !wcsncmp(name, L"FrostPointer", 12)) {
+        DWORD now = 0;
+        if (in && GetWindowDisplayAffinity(w, &now) && now == WDA_EXCLUDEFROMCAPTURE) SetPropW(w, L"WasOut", (HANDLE)1), SetWindowDisplayAffinity(w, WDA_NONE);
+        if (!in && RemovePropW(w, L"WasOut")) SetWindowDisplayAffinity(w, WDA_EXCLUDEFROMCAPTURE);
+    }
+    return TRUE;
+}
+
+struct Picture { int w = 0, h = 0; std::vector<DWORD> px; DWORD At(int x, int y) const { return px[(size_t)y * w + x] & 0xFFFFFF; } };
+static Picture Look(bool with = true) {
+    Picture p;
+    p.w = GetSystemMetrics(SM_CXSCREEN), p.h = GetSystemMetrics(SM_CYSCREEN);
+    p.px.resize((size_t)p.w * p.h);
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), p.w, -p.h, 1, 32, BI_RGB};
+    void* bits;
+    HBITMAP map = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(dc, map);
+    if (with) EnumWindows(LetIn, 1), DwmFlush(), DwmFlush();
+    BitBlt(dc, 0, 0, p.w, p.h, screen, 0, 0, SRCCOPY | CAPTUREBLT);
+    if (with) EnumWindows(LetIn, 0);
+    GdiFlush();
+    memcpy(p.px.data(), bits, p.px.size() * 4);
+    SelectObject(dc, old);
+    DeleteObject(map);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    return p;
+}
+static void Save(const Picture& p, PCWSTR name) {
+    BITMAPINFOHEADER b{sizeof b, p.w, -p.h, 1, 32};
+    BITMAPFILEHEADER f{0x4D42, (DWORD)(54 + p.px.size() * 4), 0, 0, 54};
+    if (FILE* out = _wfopen((g_out + L"\\" + name + L".bmp").c_str(), L"wb")) {
+        fwrite(&f, 14, 1, out), fwrite(&b, 40, 1, out), fwrite(p.px.data(), 4, p.px.size(), out);
+        fclose(out);
+    }
+}
+static void Shoot(PCWSTR name) { Save(Look(), name); }
+
+static std::wstring Clipboard() {
+    std::wstring text;
+    if (!OpenClipboard(nullptr)) return text;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) text = (PCWSTR)GlobalLock(h), GlobalUnlock(h);
+    CloseClipboard();
+    return text;
+}
+static void ClearClipboard() {
+    if (OpenClipboard(nullptr)) EmptyClipboard(), CloseClipboard();
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// The other program: a page with text and colours
+
+static LRESULT CALLBACK PageProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_DESTROY) PostQuitMessage(0);
+    if (m != WM_PAINT) return DefWindowProcW(w, m, wp, lp);
+    PAINTSTRUCT p;
+    HDC dc = BeginPaint(w, &p);
+    RECT all;
+    GetClientRect(w, &all);
+    FillRect(dc, &all, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    COLORREF colors[] = {RGB(255, 92, 92), RGB(64, 156, 255), RGB(255, 196, 57), RGB(70, 200, 130), RGB(170, 110, 255), RGB(28, 31, 42)};
+    for (int i = 0; i < 24; i++) {
+        RECT r{20 + i % 6 * 125, 150 + i / 6 * 100, 130 + i % 6 * 125, 235 + i / 6 * 100};
+        HBRUSH b = CreateSolidBrush(colors[(i + i / 6) % 6]);
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+    HFONT font = CreateFontW(-28, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    HGDIOBJ old = SelectObject(dc, font);
+    TextOutW(dc, 24, 24, L"Order 48213 was sent today", 26);
+    TextOutW(dc, 24, 70, L"Second line of text", 19);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    EndPaint(w, &p);
+    return 0;
+}
+static int Page() {
+    WNDCLASSW c{};
+    c.lpszClassName = L"TestPage";
+    c.lpfnWndProc = PageProc;
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassW(&c);
+    CreateWindowExW(0, c.lpszClassName, L"Test page", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 120, 60, 800, 620, nullptr, nullptr, nullptr, nullptr);
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+
+// A sound that only remembers what it was told: GitHub's computers have no sound
+struct Sound : ISimpleAudioVolume {
+    float level = .6f;
+    STDMETHODIMP QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 1; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP SetMasterVolume(float v, LPCGUID) override { level = v; return S_OK; }
+    STDMETHODIMP GetMasterVolume(float* v) override { *v = level; return S_OK; }
+    STDMETHODIMP SetMute(BOOL, LPCGUID) override { return S_OK; }
+    STDMETHODIMP GetMute(BOOL* m) override { *m = FALSE; return S_OK; }
+};
+
+static bool OpenRing(POINT at) {
+    Move(at);
+    Sleep(200);
+    Key(VK_CONTROL, true);
+    Sleep(60);
+    Click(at);
+    Key(VK_CONTROL, false);
+    int ms = WaitFor(3000, [] { return g_ring && g_ring->shown && g_ring->open; });
+    Sleep(900);
+    return ms >= 0;
+}
+static POINT ButtonOf(int action) {
+    float a = g_ring->where[action];
+    return {g_ring->middle.x + (LONG)lroundf(85 * g_ring->scale * sinf(a)), g_ring->middle.y - (LONG)lroundf(85 * g_ring->scale * cosf(a))};
+}
+static POINT SiteOf(int i) {
+    float a = g_ring->SiteAngle(i), r = RingMenu::kSiteMiddle * g_ring->scale;
+    return {g_ring->middle.x + (LONG)lroundf(r * sinf(a)), g_ring->middle.y - (LONG)lroundf(r * cosf(a))};
+}
+// Opens the ring over the page and clicks one of its buttons
+static bool Use(POINT at, int action) {
+    if (!OpenRing(at) || !g_ring->can[action]) return false;
+    Click(ButtonOf(action));
+    return true;
+}
+static std::string Said() { return Utf8(g_ring->note); }
+
+int wmain(int count, wchar_t** args) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WCHAR here[8];
+    if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", here, 8)) return puts("This moves the mouse and clicks; it only runs on GitHub."), 1;
+    if (count > 1 && !wcscmp(args[1], L"page")) return Page();
+    g_out = count > 1 ? args[1] : L".";
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode;
+    mode.dmPelsWidth = 1920, mode.dmPelsHeight = 1080, mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    LONG changed = ChangeDisplaySettingsW(&mode, 0);
+    Sleep(1000);
+    printf("screen %dx%d (%ld)\n", GetSystemMetrics(0), GetSystemMetrics(1), changed);
+    SaveSetting(L"language", 2);
+    WriteSites(L"https://youtube.com\nhttps://github.com\nhttps://www.wikipedia.org/\n");
+
+    std::wstring line = L"\"" + Myself() + L"\" page";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    HWND page = nullptr;
+    WaitFor(5000, [&] { return (page = FindWindowW(L"TestPage", nullptr)) != nullptr; });
+    Check("this layer starts", page && fp_start());
+    SetForegroundWindow(page);
+    WaitFor(5000, [] { return g_ring && g_menuWindow; });
+    Sleep(1500);
+    POINT at{520, 400};
+
+    // the ring
+    Check("Ctrl and a click open the ring", OpenRing(at), g_ring->target ? Utf8(g_ring->target->name) : "");
+    Shoot(L"ring");
+    Move(ButtonOf(aColor));
+    Sleep(400);
+    Shoot(L"ring-hover");
+    static Sound sound;
+    g_ring->target->sound.assign(1, ComPtr<ISimpleAudioVolume>(&sound));
+    Move(at);
+    for (int i = 0; i < 4; i++) Mouse(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA), Sleep(60);
+    Sleep(500);
+    Shoot(L"volume");
+    Check("the wheel turns the volume up", sound.level > .75f && sound.level < .85f, std::to_string(sound.level));
+    g_ring->target->sound.clear();
+    Click({1200, 700});
+    Check("a click beside it closes it", WaitFor(1500, [] { return !g_ring->shown; }) >= 0);
+
+    // what it does to the window
+    Check("keep on top", Use(at, aPin) && WaitFor(1500, [&] { return GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST; }) >= 0);
+    Sleep(300);
+    Shoot(L"note");
+    Sleep(1800);
+    Check("and not any more", Use(at, aPin) && WaitFor(1500, [&] { return !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST); }) >= 0);
+    Sleep(1800);
+    Check("minimise", Use(at, aMin) && WaitFor(1500, [&] { return IsIconic(page); }) >= 0);
+    ShowWindow(page, SW_RESTORE);
+    SetForegroundWindow(page);
+    Sleep(800);
+
+    // a picture of the window
+    ClearClipboard();
+    PWSTR shots = nullptr;
+    SHGetKnownFolderPath(FOLDERID_Screenshots, KF_FLAG_CREATE, nullptr, &shots);
+    std::wstring wanted = std::wstring(shots ? shots : L"") + L"\\*.png";
+    WIN32_FIND_DATAW found{};
+    bool used = Use(at, aShot);
+    bool there = WaitFor(4000, [&] { HANDLE f = FindFirstFileW(wanted.c_str(), &found); if (f != INVALID_HANDLE_VALUE) FindClose(f); return f != INVALID_HANDLE_VALUE && IsClipboardFormatAvailable(CF_DIB); }) >= 0;
+    Check("a picture of the window is saved and copied", used && there, Utf8(found.cFileName) + ", " + std::to_string(found.nFileSizeLow) + " bytes; " + Said());
+    Sleep(1800);
+
+    // a colour
+    ClearClipboard();
+    used = Use(at, aColor);
+    WaitFor(3000, [] { return FindWindowW(L"FrostPointerColor", nullptr) != nullptr; });
+    Sleep(700);
+    RECT corner{};
+    POINT origin{};
+    ClientToScreen(page, &origin);
+    POINT blue{origin.x + 20 + 125 + 50, origin.y + 190};
+    Glide(at, blue);
+    Sleep(700);
+    Shoot(L"color");
+    Click(blue);
+    WaitFor(2000, [] { return !Clipboard().empty(); });
+    Check("the colour under the pointer is copied", used && Clipboard() == L"#409CFF", Utf8(Clipboard()));
+    Sleep(1800);
+
+    // text
+    ClearClipboard();
+    used = Use(at, aText);
+    WaitFor(3000, [] { return FindWindowW(L"FrostPointerArea", nullptr) != nullptr; });
+    Sleep(700);
+    POINT a{origin.x + 10, origin.y + 12}, b{origin.x + 420, origin.y + 118};
+    Move(a);
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    Glide(a, b);
+    Sleep(500);
+    Shoot(L"text");
+    Mouse(MOUSEEVENTF_LEFTUP);
+    WaitFor(6000, [] { return !Clipboard().empty(); });
+    std::wstring text = Clipboard();
+    Check("text is read from the screen and copied", used && text.find(L"48213") != std::wstring::npos && text.find(L"Second") != std::wstring::npos, Utf8(text));
+    Sleep(1800);
+
+    // the floating window
+    GetWindowRect(page, &corner);
+    used = Use(at, aMini);
+    HWND mini = nullptr;
+    WaitFor(3000, [&] { return (mini = FindMini(page)) != nullptr; });
+    Sleep(1000);
+    RECT m{};
+    if (mini) GetWindowRect(mini, &m);
+    POINT inside{(m.left + m.right) / 2, (m.top + m.bottom) / 2};
+    Move(inside);
+    Sleep(900);
+    Shoot(L"floating");
+    Check("the floating window opens", used && mini && IsWindowVisible(mini), std::to_string(m.right - m.left) + "x" + std::to_string(m.bottom - m.top));
+    if (OpenRing(inside)) {
+        Check("its ring does not offer another one of the app", g_ring->target->window == page && g_ring->on[aMini]);
+        Click(ButtonOf(aMini));
+    } else Check("the ring opens on the floating window", false);
+    Check("it closes", WaitFor(3000, [&] { return !FindMini(page); }) >= 0);
+    RECT again{};
+    Check("the app is back where it was", WaitFor(2000, [&] { GetWindowRect(page, &again); return EqualRect(&again, &corner); }) >= 0);
+    Sleep(800);
+
+    // sites: on the desktop, which is right of the page
+    POINT desk{GetSystemMetrics(0) - 420, 430};
+    used = OpenRing(desk) && g_ring->can[aSites];
+    if (used) {
+        Click(ButtonOf(aSites));
+        Sleep(2500);
+        Shoot(L"sites");
+        size_t before = LoadSites().size();
+        Click(SiteOf((int)g_ring->sites.size()));
+        Sleep(1000);
+        Type(L"example.com");
+        Sleep(300);
+        Shoot(L"site-field");
+        Key(VK_RETURN, true), Key(VK_RETURN, false);
+        Check("a site is added", WaitFor(3000, [&] { return LoadSites().size() == before + 1; }) >= 0, std::to_string(before) + " -> " + std::to_string(LoadSites().size()));
+        Sleep(1500);
+        Shoot(L"site-added");
+        Click({GetSystemMetrics(0) - 60, 60});
+    } else Check("the ring offers sites on the desktop", false);
+    WaitFor(2000, [] { return !g_ring->shown; });
+
+    // the screen that sinks in
+    POINT middle{origin.x + 20 + 125 * 2 - 7, origin.y + 300};
+    Move(middle);
+    Sleep(300);
+    Picture flat = Look(false);
+    bool ready = fp_screen_ready();
+    if (!ready) Sleep(2200), ready = fp_screen_ready();
+    int drawn = 0;
+    double from = Now();
+    for (int i = 0; ready && i < 40; i++) drawn += fp_screen_draw(std::min(1., i / 15.), 0);
+    double each = (Now() - from) / 40 * 1000;
+    Picture deep = Look();
+    Save(deep, L"pressed");
+    int near_ = 0, away = 0;
+    for (int y = 0; y < flat.h; y++)
+        for (int x = 0; x < flat.w; x++)
+            if (flat.At(x, y) != deep.At(x, y)) (hypot(x - middle.x, y - middle.y) < 360 ? near_ : away)++;
+    Check("the screen sinks in around the press, and only there", ready && drawn == 40 && near_ > 2000 && away < near_ / 20, std::to_string(near_) + " pixels near, " + std::to_string(away) + " away, " + std::to_string(each) + " ms a picture");
+    fp_screen_hide();
+
+    // the settings
+    PostMessageW(g_host, FP_TRAY, 1, WM_RBUTTONUP);
+    HWND menu = nullptr;
+    Check("the icon next to the clock has a menu", WaitFor(2000, [&] { return (menu = FindWindowW(L"#32768", nullptr)) && IsWindowVisible(menu); }) >= 0);
+    Sleep(500);
+    Shoot(L"settings");
+    Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
+    SaveSetting(L"size", 150);
+    LoadSettings();
+    Check("a setting is kept", g_settings.size == 1.5f && Setting(L"size", 0) == 150);
+    SaveSetting(L"size", 100);
+    SaveSetting(L"language", 0);
+
+    // closing, last: it ends the page
+    Sleep(500);
+    SetForegroundWindow(page);
+    Check("close the app", Use(at, aClose) && WaitForSingleObject(pi.hProcess, 3000) == WAIT_OBJECT_0, Said());
+    TerminateProcess(pi.hProcess, 0);
+    fp_stop();
+    DeleteFileW(SettingsFile().c_str());
+    DeleteFileW((DataFolder() + L"\\sites.txt").c_str());
+    if (g_bad) return printf("%d failed\n", g_bad), 1;
+    puts("all passed");
+    return 0;
+}

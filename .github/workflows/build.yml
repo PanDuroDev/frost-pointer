@@ -39,6 +39,23 @@ jobs:
         run: |
           ../out/shots.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Try it with a real mouse
+        shell: powershell
+        timeout-minutes: 5
+        run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
+      - name: Use every tool of the ring
+        if: success() || failure()
+        timeout-minutes: 8
+        run: |
+          $libs = 'user32 gdi32 shell32 advapi32 dwmapi ole32 oleaut32 uuid d3d11 dxgi dcomp d2d1 d3dcompiler dwrite windowscodecs shlwapi version urlmon runtimeobject'.Split(' ') | ForEach-Object { "-l$_" }
+          clang++ -std=c++20 -O2 -fno-access-control -DUNICODE -D_UNICODE -DNOMINMAX -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/tools.cpp -o out/tools.exe "-Wl,/SUBSYSTEM:CONSOLE" "-Wl,/ENTRY:wmainCRTStartup" @libs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          out/tools.exe pictures
+          exit $LASTEXITCODE
+      - name: Smaller pictures
+        if: always()
+        working-directory: pictures
+        run: |
           Add-Type -AssemblyName System.Drawing
           Get-ChildItem *.bmp | ForEach-Object {
             $b = [Drawing.Image]::FromFile($_.FullName)
@@ -46,10 +63,6 @@ jobs:
             $b.Dispose()
             Remove-Item $_
           }
-      - name: Try it with a real mouse
-        shell: powershell
-        timeout-minutes: 5
-        run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -180,6 +180,9 @@ static Sample g_path[256];
 static unsigned g_pathCount;
 
 // Pieces of the small pictures on the buttons
+#define EDGE "#FFFFFF"
+#define DARK "#000000"
+
 static std::string Fmt(const char* f, ...) {
     char b[1400];
     va_list a;
