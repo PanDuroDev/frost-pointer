@@ -1,0 +1,32 @@
+/// What the motion blur follows from one picture to the next: how long the streak is, where it ends and whether it is there.
+namespace frost
+
+pub struct Trail {
+    ease: f64
+    /// How long the streak is now, in pixels.
+    reach: f64
+    shown: bool
+    fast_at: f64
+}
+
+pub fn Trail.new() -> Trail { Trail { ease: 0.0, reach: 0.0, shown: false, fast_at: -10.0 } }
+
+/// The next picture. `from`: the speed from which there is a full blur, in pixels per second. Gives whether there is one, and
+/// puts the way it follows into `path`.
+pub fn Trail.follow(mut tr: Trail, samples: [Sample], x: f64, y: f64, now: f64, size: f64, span: f64, from: f64, mut path: Vec<Sample>) -> bool {
+    let speed = recent(samples, now, span, mut path)
+    let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
+    if !tr.shown {
+        tr.ease = 0.0
+        tr.reach = 0.0
+    }
+    tr.ease += (target - tr.ease) * (if target > tr.ease { 0.6 } else { 0.25 })
+    let fast = if tr.shown { tr.reach > 0.8 } else { speed > from * 0.35 }
+    if fast { tr.fast_at = now }
+    tr.shown = path.len() > 1 && now - tr.fast_at < 0.03
+    if tr.shown {
+        aim(mut path, x, y, now)
+        tr.reach = streak(way(path), size, span) * tr.ease
+    }
+    tr.shown
+}

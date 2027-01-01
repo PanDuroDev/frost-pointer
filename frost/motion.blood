@@ -17,6 +17,13 @@ pub fn apart(a: Sample, b: Sample) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// The length of a path.
+pub fn way(path: [Sample]) -> f64 {
+    let total: f64 = 0.0
+    for i in 1..path.len() { total += apart(path[i], path[i - 1]) }
+    total
+}
+
 /// A spring that follows 0 (up) or 1 (pressed).
 @derive(Copy)
 pub struct Spring { x: f64, v: f64 }
