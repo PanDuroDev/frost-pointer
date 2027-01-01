@@ -45,16 +45,22 @@ extern service Host {
     fn show(pixels: [u8], x: i32, y: i32, w: i32, h: i32) -> i32 = "fp_show"
     fn hide() = "fp_hide"
     fn wishes(mut out: Wishes) = "fp_wishes"
-    fn screen_ready() -> i32 = "fp_screen_ready"
-    fn screen_draw(press: f64, still: i32) -> i32 = "fp_screen_draw"
+    fn screen_ready(press: i32) -> i32 = "fp_screen_ready"
+    fn screen_draw(press: f64) -> i32 = "fp_screen_draw"
     fn screen_hide() = "fp_screen_hide"
-    fn screen_watch(on: i32) = "fp_screen_watch"
+    fn screen_watch(how: i32) = "fp_screen_watch"
     fn pace() = "fp_pace"
     fn rest(ms: i32) = "fp_rest"
 }
 
 /// All pointers at one size.
-struct Pointers { px: i64, up: Vec<frost.Sprite>, down: Vec<frost.Sprite> }
+struct Pointers { px: i64, up: Vec<frost.Sprite>, down: Vec<frost.Sprite>, steps: Vec<frost.Sprite> }
+
+/// The steps between a pointer at rest and a pressed one; the first ones are for when it swings out a little too far.
+const STEPS: i64 = 15
+const PAST: i64 = 2
+
+fn step_of(press: f64) -> i64 { std.f64.clamp((press * 12.0).round(), -2.0, 12.0).to_i64() + PAST }
 
 fn paint_all(px: i64) -> Pointers {
     let up: Vec<frost.Sprite> = []
@@ -63,7 +69,10 @@ fn paint_all(px: i64) -> Pointers {
         up.push(frost.still(k, px, 1.0))
         down.push(frost.still(k, px, frost.PRESSED))
     }
-    Pointers { px, up, down }
+    // painted when they are needed for the first time
+    let steps: Vec<frost.Sprite> = []
+    for _ in 0..frost.KINDS * STEPS { steps.push(frost.Sprite { size: 0, hot_x: 0, hot_y: 0, pixels: [] }) }
+    Pointers { px, up, down, steps }
 }
 
 fn give(kind: i64, sprite: frost.Sprite) needs { Host } {
@@ -97,7 +106,9 @@ fn run() needs { Host } {
     let pressed = false
     let visible = false
     let sinking = false
+    let drawn_at: f64 = 0.0
     let watch_at: f64 = 0.0
+    let given: u64 = 9999  // which of the steps Windows has now
 
     while io.quit == 0 {
         let now = io.now
@@ -113,7 +124,7 @@ fn run() needs { Host } {
         // a quick click still goes most of the way in before it comes back
         if io.presses != 0 {
             pressed = true
-            if !sinking && wish.push_screen != 0 && io.over_panel == 0 && io.fullscreen == 0 { sinking = Host.screen_ready() != 0 }
+            if !sinking && wish.push_screen != 0 && io.over_panel == 0 && io.fullscreen == 0 { sinking = Host.screen_ready(1) != 0 }
             last = std.f64.max(last, now - 0.016)
         }
         if pressed && io.held == 0 && spring.x > 0.8 { pressed = false }
@@ -124,14 +135,17 @@ fn run() needs { Host } {
         if still { spring = frost.Spring { x: goal, v: 0.0 } }
 
         // the screen sinks in where it is pressed
-        let drew = false
+        let calm = false
         if sinking && (io.over_panel != 0 || (still && !pressed)) {
             sinking = false
             Host.screen_hide()
         }
         if sinking {
-            drew = Host.screen_draw(spring.x, if still { 1 } else { 0 }) != 0
-            sinking = drew
+            let drew = Host.screen_draw(spring.x)
+            sinking = drew != 0
+            if drew == 1 || !still { drawn_at = now }
+            // when nothing has changed for a while, look less often; a movement of the mouse wakes it up
+            calm = still && now - drawn_at > 0.2
         }
 
         // motion blur: it takes the place of the pointer while that moves fast
@@ -166,6 +180,7 @@ fn run() needs { Host } {
         let moving = false
         if now >= look_at || !still || blurring || visible {
             let seen: i64 = if io.seen < 0 { frost.ABSENT } else { frost.kind_of(io.seen) }
+            let now_given: u64 = 9999
             let turn = look.step(now, seen, if wish.press_pointer != 0 { spring.x } else { 0.0 }, blurring)
             if turn.restore >= 0 { give(turn.restore, pointers.up[turn.restore.to_u64()]) }
             match turn.act {
@@ -174,9 +189,20 @@ fn run() needs { Host } {
                 .Blank => Host.blank(frost.shape(look.current).id)
                 .Show { from, to } => {
                     let px = pointers.px
-                    give(look.current, frost.compose(px * 2, px, px, px, [from, to], now / 0.8 % 1.0))
+                    let step = step_of(spring.x)
+                    if from.kind < 0 && !frost.spins(to.kind) {
+                        // only pressed: one of a few sizes
+                        let at = (to.kind * STEPS + step).to_u64()
+                        if pointers.steps[at].size == 0 {
+                            pointers.steps[at] = frost.still(to.kind, px, 1.0 - (1.0 - frost.PRESSED) * (step - PAST).to_f64() / 12.0)
+                        }
+                        if at != given { give(to.kind, pointers.steps[at]) }
+                        now_given = at
+                    } else { give(look.current, frost.compose(px * 2, px, px, px, [from, to], now / 0.8 % 1.0)) }
                 }
             }
+            if turn.act is .Keep { now_given = given }
+            given = now_given
             moving = turn.moving
             look_at = if moving { 0.0 } else { now + (if used { 0.006 } else { 0.08 }) }
         }
@@ -194,14 +220,12 @@ fn run() needs { Host } {
         // be ready for the next press, but don't read the desktop while nobody is there
         if !sinking && now >= watch_at {
             watch_at = now + 0.3
-            if idle > 15.0 || wish.push_screen == 0 || io.fullscreen != 0 { Host.screen_watch(0) } else if used { Host.screen_watch(1) }
+            if idle > 60.0 || wish.push_screen == 0 || io.fullscreen != 0 { Host.screen_watch(0) } else if idle > 15.0 { Host.screen_watch(1) } else if used { Host.screen_watch(2) }
         }
-        if drew {
-            // that waited for the screen already
-        } else if moving || blurring || !still {
+        if moving || blurring || !still || (sinking && !calm) {
             Host.pace()
         } else {
-            Host.rest(if used { 7 } else if idle < 10.0 { 80 } else { 160 })
+            Host.rest(if sinking { 30 } else if used { 25 } else if idle < 10.0 { 200 } else { 400 })
         }
         Host.poll(mut io)
     }

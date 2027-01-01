@@ -9,6 +9,12 @@ pub struct Smear {
     out: Vec<u8>
     /// The pointer moved by quarters of a pixel, 16 times, so that the streak is smooth.
     moved: Vec<f32>
+    /// Where each row of `moved` begins and ends: most of a pointer is empty.
+    first: Vec<u64>
+    last: Vec<u64>
+    /// How much denser each opacity becomes, and for which density that was worked out.
+    times: Vec<f32>
+    dense: f64
     /// Which pointer `moved` was made from.
     of: i64
 }
@@ -20,7 +26,7 @@ pub struct Frame { x: i64, y: i64, w: i64, h: i64, reach: f64 }
 @derive(Copy)
 priv struct Stamp { even: f64, core: f64, x: i64, y: i64, shift: i64 }
 
-pub fn Smear.new() -> Smear { Smear { sum: [], out: [], moved: [], of: -1 } }
+pub fn Smear.new() -> Smear { Smear { sum: [], out: [], moved: [], first: [], last: [], times: [], dense: 0.0, of: -1 } }
 
 priv fn Smear.take(mut s: Smear, sprite: Sprite, id: i64) {
     if s.of == id { return }
@@ -45,6 +51,20 @@ priv fn Smear.take(mut s: Smear, sprite: Sprite, id: i64) {
             }
         }
     }
+    s.first = []
+    s.last = []
+    for r in 0..16 * m {
+        let first: u64 = m * 2
+        let last: u64 = 0
+        for i in 0..m * 2 {
+            if s.moved[r * m * 2 + i] > 0.0 {
+                if first > i { first = i }
+                last = i + 1
+            }
+        }
+        s.first.push(first)
+        s.last.push(last)
+    }
 }
 
 /// Spreads `sprite` along `path` (oldest first, not empty) into `s.out`. `ease`: 0 to 1, how much blur there is by now.
@@ -57,7 +77,7 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
     let reach = streak(total, size, span) * ease
     let ahead = reach * 0.16
     let whole_way = reach + ahead
-    let copies = std.f64.max(1.0, (whole_way / std.f64.max(0.75, size / 36.0)).ceil()).to_u64()
+    let copies = std.f64.max(1.0, (whole_way / std.f64.max(1.1, size / 24.0)).ceil()).to_u64()
     let step = whole_way / copies.to_f64()
 
     // the way it is going
@@ -139,16 +159,22 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
         for y in 0..m.to_u64() {
             let a = src + y * row
             let b = ((c.y - top + y.to_i64()) * w + c.x - left).to_u64() * 2
-            for i in 0..row { s.sum[b + i] += s.moved[a + i] * share }
+            let r = c.shift.to_u64() * m.to_u64() + y
+            let from_ = s.first[r]
+            let to_ = s.last[r]
+            if from_ < to_ { for i in from_..to_ { s.sum[b + i] += s.moved[a + i] * share } }
         }
     }
 
     // spread over a long way it would be hardly there: what is thin is made denser, the more the longer it is
-    let dense = 1.0 + whole_way / size * 1.7 * strength
-    let times: Vec<f32> = [dense.to_f32()]
-    for i in 1..257u64 {
-        let a = std.f64.min(255.0, i.to_f64())
-        times.push((255.0 * (1.0 - std.f64.pow(1.0 - a / 255.0, dense)) / a).to_f32())
+    let dense = ((1.0 + whole_way / size * 1.7 * strength) * 32.0).round() / 32.0
+    if s.dense != dense {
+        s.dense = dense
+        s.times = [dense.to_f32()]
+        for i in 1..257u64 {
+            let a = std.f64.min(255.0, i.to_f64())
+            s.times.push((255.0 * (1.0 - std.f64.pow(1.0 - a / 255.0, dense)) / a).to_f32())
+        }
     }
     for i in 0..pixels {
         let a = std.f32.min(255.0, s.sum[i * 2 + 1])
@@ -161,7 +187,7 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
             s.out[at + 3] = 0
         } else {
             let t = a.to_u64()
-            let k = times[t] + (times[t + 1] - times[t]) * (a - t.to_f32())
+            let k = s.times[t] + (s.times[t + 1] - s.times[t]) * (a - t.to_f32())
             let grey = std.f32.min(255.0, g * k + 0.5).to_u8()
             s.out[at] = grey
             s.out[at + 1] = grey

@@ -57,6 +57,8 @@ class RingMenu {
     int hover = -1, pressed = -1, chosen = -1;
     float level = 0, levelShown = 0, pillWidth = 0;
     unsigned serial = 0;
+    RECT region{}, before{};
+    double warmAt = -100;
     std::wstring note, label;
     bool noteGood = true;
 
@@ -473,14 +475,29 @@ class RingMenu {
     bool Again() {
         if (!Canvas() || !liquid.Ready(size) || drops.empty() || marks.size() != (size_t)size * size * 4) return false;
         if (fresh) liquid.Behind(behind.data()), fresh = false;
-        return liquid.Draw(drops, marks.data(), scale, meltNow, kGap / 2, fastest, 1, bits) && Present();
+        return liquid.Draw(drops, marks.data(), scale, meltNow, kGap / 2, fastest, 1, bits, &region) && Present();
     }
 
     bool Present() {
         POINT to{middle.x - size / 2, middle.y - size / 2}, from{0, 0};
         SIZE s{size, size};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        return UpdateLayeredWindow(g_menuWindow, nullptr, &to, &s, memory, &from, 0, &blend, ULW_ALPHA);
+        UPDATELAYEREDWINDOWINFO info{sizeof info, nullptr, &to, &s, memory, &from, 0, &blend, ULW_ALPHA, shown ? &region : nullptr};
+        return UpdateLayeredWindowIndirect(g_menuWindow, &info);
+    }
+
+    // Where there is something to see: what the glass reaches with its shadow, and what it reached in the picture before
+    void Reach() {
+        float l = 0, t = 0, r = 0, b = 0;
+        for (auto& d : drops) {
+            float w = d.w > 0 ? d.w : fabsf(d.radius) + std::max(d.size, d.form > 0 ? d.thick : 0), h = d.w > 0 ? d.h : w, x = d.w > 0 ? d.x : 0, y = d.w > 0 ? d.y : 0;
+            l = std::min(l, x - w), t = std::min(t, y - h), r = std::max(r, x + w), b = std::max(b, y + h);
+        }
+        auto at = [&](float v) { return (LONG)std::clamp((v + kHalf) * scale, 0.f, (float)size); };
+        RECT now{at(l - 56), at(t - 56), at(r + 56), at(b + 56)};
+        if (shown) region = {std::min(now.left, before.left), std::min(now.top, before.top), std::max(now.right, before.right), std::max(now.bottom, before.bottom)};
+        else memset(bits, 0, (size_t)size * size * 4), region = now;  // nothing may be left of the last ring
+        before = now;
     }
 
     bool Frame(double now) {
@@ -532,7 +549,11 @@ class RingMenu {
         } else if (!open && !label.empty() && gone < .2f && age > .5f) Pill(label, -1, false, 1 - Smooth(gone / .08), 1 - gone / .2f, bottom ? kMiddle : 0, true);
         if (FAILED(dc->EndDraw())) { Free(); return false; }
         marks.resize((size_t)size * size * 4);
-        if (FAILED(bitmap->CopyPixels(nullptr, size * 4, (UINT)marks.size(), marks.data()))) return false;
+        Reach();
+        LONG more = (LONG)(8 * scale) + 3, l = std::max<LONG>(region.left - more, 0), t = std::max<LONG>(region.top - more, 0);
+        WICRect used{l, t, std::min<LONG>(region.right + more, size) - l, std::min<LONG>(region.bottom + more, size) - t};
+        size_t first = ((size_t)t * size + l) * 4;
+        if (FAILED(bitmap->CopyPixels(&used, size * 4, (UINT)(marks.size() - first), marks.data() + first))) return false;
         if (fresh) liquid.Behind(behind.data()), fresh = false;
         // the more is moving, the more readily it runs together
         float calm = open ? Smooth((age - .22) / .36) : 1 - Smooth(gone / .1), melt = 3.1f + 5.2f * (1 - calm);
@@ -541,7 +562,7 @@ class RingMenu {
         if (now - slideAt < .4) melt += 2.2f * (1 - Smooth((now - slideAt - .1) / .3));
         meltNow = melt;
         bool leaving = !open && now - noteAt >= 1.9;
-        if (!liquid.Draw(drops, marks.data(), scale, melt, kGap / 2, fastest, leaving ? 1 - Smooth((gone - .26) / .08) : 1, bits)) return false;
+        if (!liquid.Draw(drops, marks.data(), scale, melt, kGap / 2, fastest, leaving ? 1 - Smooth((gone - .26) / .08) : 1, bits, &region)) return false;
         if (!Present()) return false;
         if (!shown) {
             SetWindowPos(g_menuWindow, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -556,6 +577,7 @@ class RingMenu {
     }
 
     void Arrange() {
+        bool early = waiting || Now() - openedAt < .15;  // the ring is only just coming out: nothing has a place yet
         std::vector<int> before = order;
         order.clear();
         for (int i = 0; i < aCount; i++)
@@ -567,7 +589,7 @@ class RingMenu {
         for (int n = 0; n < count; n++) {
             int i = order[n];
             goal[i] = whole ? 3.1415927f + (n - close) * step : (n - (count - 1) / 2.f) * step;
-            if (waiting || std::find(before.begin(), before.end(), i) == before.end()) where[i] = goal[i], bornAt[i] = waiting ? 0 : Now();
+            if (early || std::find(before.begin(), before.end(), i) == before.end()) where[i] = goal[i], bornAt[i] = early ? 0 : Now();
         }
         dirty = true;
     }
@@ -599,7 +621,7 @@ class RingMenu {
         Begin();
     }
 
-    // The ring appears as soon as it is known what the app can do, and after a moment in any case
+    // The ring comes out at once; what the app can do beyond the usual joins it a moment later
     void Begin() {
         if (!waiting) return;
         waiting = false;
@@ -614,9 +636,20 @@ class RingMenu {
 
     // Prepared beforehand, so that the first ring does not have to wait
     void Warm() {
-        live = SetWindowDisplayAffinity(g_menuWindow, WDA_EXCLUDEFROMCAPTURE);
+        if (!live) live = SetWindowDisplayAffinity(g_menuWindow, WDA_EXCLUDEFROMCAPTURE);
         if (Canvas()) liquid.Ready(size);
         watch.Start();
+        warmAt = Now();
+    }
+
+    // Lets go of its pictures again when it has not been used for a while
+    bool IsWarm() const { return size; }
+    void Cool() {
+        if (Busy() || Now() - std::max(warmAt, closedAt) < 600) return;
+        Free();
+        liquid.Free();
+        behind = {}, marks = {}, drops = {};
+        _heapmin();
     }
 
     void Open(POINT at) {
@@ -849,7 +882,6 @@ class RingMenu {
             if (g_menuState != kOpen) Close();
             g_menuBeat = now;
             if (waiting) {
-                if (now - openedAt < .13) return false;
                 Begin();
             }
             POINT p;
@@ -922,6 +954,7 @@ class RingMenu {
     bool Handle(UINT message, WPARAM wp, LPARAM lp) {
         POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         switch (message) {
+            case MENU_WARM: if (!Busy()) Warm(); return true;
             case MENU_OPEN: Open({(LONG)g_menuX, (LONG)g_menuY}); return true;
             case MENU_DOWN: Down(at); return true;
             case MENU_UP: Up(at, wp); return true;

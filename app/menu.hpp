@@ -8,6 +8,7 @@ static LRESULT CALLBACK MenuProc(HWND window, UINT message, WPARAM wp, LPARAM lp
 }
 
 static DWORD WINAPI Menu(void*) {
+    SetThreadDescription(GetCurrentThread(), L"ring");
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -21,14 +22,15 @@ static DWORD WINAPI Menu(void*) {
         g_ring = &ring;
         // clicks go to whatever is below; the mouse hook keeps those that are meant for the ring
         g_menuWindow = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, menu.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, menu.hInstance, nullptr);
-        ring.Warm();
         Pace pace;
         MSG m;
+        ring.Warm();
         while (!g_quit) {
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
             if (g_quit) break;
+            ring.Cool();
             if (ring.Step()) pace.Wait();
-            else MsgWaitForMultipleObjectsEx(0, nullptr, ring.Busy() ? 12 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            else MsgWaitForMultipleObjectsEx(0, nullptr, ring.Busy() ? 12 : ring.IsWarm() ? 5000 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         ring.Close();
         g_menuState = kClosed;
@@ -114,7 +116,10 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
 
 static void WatchClicks() {
     bool wanted = MenuOpen() || g_eaten || (g_settings.menu && (KeyDown(VK_CONTROL) || KeyDown(VK_MENU)));
-    if (wanted && !g_hook) g_hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, GetModuleHandleW(nullptr), 0);
+    if (wanted && !g_hook) {
+        g_hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, GetModuleHandleW(nullptr), 0);
+        if (g_menuWindow) PostMessageW(g_menuWindow, MENU_WARM, 0, 0);  // the ring may be wanted in a moment
+    }
     else if (!wanted && g_hook) UnhookWindowsHookEx(g_hook), g_hook = nullptr;
 }
 

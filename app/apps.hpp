@@ -2,7 +2,7 @@
 // The ring: a menu around the pointer with actions for the app that was clicked
 
 enum Action { aShot, aArea, aText, aColor, aMini, aMin, aClose, aPin, aMute, aPlay, aSites, aCount, gBigger, gSmaller, gBack };
-enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT };
+enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT, MENU_WARM };
 
 // The mouse hook may only keep clicks back while the ring is really there. It asks for the ring and the ring answers; while it
 // is open it says so again and again. Without a fresh answer every click goes where it belongs.
@@ -271,7 +271,17 @@ MediaSession Target::Player() const {
             if (value.vt == VT_LPWSTR && value.pwszVal) own = value.pwszVal;
             PropVariantClear(&value);
         }
-        auto manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        // asking for it takes longer than all the rest, so it is kept
+        using Manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        static std::mutex one;
+        alignas(Manager) static char room[sizeof(Manager)];
+        static Manager& kept = *::new (room) Manager(nullptr);  // never taken apart: Windows may be gone before it
+        Manager manager{nullptr};
+        {
+            std::lock_guard hold(one);
+            if (!kept) kept = Manager::RequestAsync().get();
+            manager = kept;
+        }
         for (auto session : manager.GetSessions()) {
             std::wstring id(session.SourceAppUserModelId());
             bool view = StrStrIW(id.c_str(), L"webview2"), fits;

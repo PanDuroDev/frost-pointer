@@ -2,11 +2,12 @@
 // What every part of the Windows side needs: the settings, the clock and what the threads tell each other
 #include <windows.h>
 #include <windowsx.h>
+using QWORD = unsigned long long;  // the header for raw input wants it
 #include <audiopolicy.h>
 #include <d2d1_3.h>
 #include <d2d1svg.h>
 #include <d3d11.h>
-#include <d3dcompiler.h>
+#include <d3d11_4.h>
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <dwrite.h>
@@ -32,6 +33,7 @@
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <malloc.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -171,6 +173,7 @@ struct Sample { double x, y, t; };
 
 // Three threads: one only listens to the mouse, so that no movement is missed; the one of Blood draws; one shows the ring
 static HANDLE g_wake;
+static std::atomic<bool> g_otherPointers;  // Windows has been given others than it had
 static HWND g_menuWindow;
 static std::atomic<bool> g_quit, g_reload, g_screenChanged;
 static std::atomic<int> g_held, g_presses;

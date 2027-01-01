@@ -2,3 +2,4 @@
 *.bmp
 .blood/
 out/
+app/shaders.hpp

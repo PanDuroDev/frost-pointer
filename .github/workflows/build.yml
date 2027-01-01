@@ -22,6 +22,16 @@ jobs:
       - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04 # v1
         with:
           blood-version-file: workspace.blood
+      - name: Shaders
+        run: |
+          $fxc = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Select-Object -Last 1).FullName
+          foreach ($s in @('pressed','vs','kPressedVs'), @('pressed','ps','kPressedPs'), @('liquid','vs','kLiquidVs'), @('liquid','mix','kLiquidMix'), @('liquid','glass','kLiquidGlass')) {
+            $model = if ($s[1] -eq 'vs') { 'vs_4_0' } else { 'ps_4_0' }
+            & $fxc /nologo /O3 /Qstrip_debug /Qstrip_reflect /T $model /E $s[1] /Vn $s[2] /Fh one.hpp "app/$($s[0]).hlsl"
+            if ($LASTEXITCODE) { exit 1 }
+            Get-Content one.hpp | Add-Content app/shaders.hpp
+          }
+          Remove-Item one.hpp
       - name: Check
         run: blood check
       - name: Test
@@ -29,9 +39,9 @@ jobs:
       - name: Build
         run: |
           New-Item -ItemType Directory -Force out, pictures | Out-Null
-          blood build frost_pointer.main -o out/frost-pointer.exe
+          blood build --release frost_pointer.main -o out/frost-pointer.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          blood build shots.main -o out/shots.exe
+          blood build --release shots.main -o out/shots.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem out | Format-Table Name, Length
       - name: Draw the pictures
@@ -47,7 +57,7 @@ jobs:
         if: success() || failure()
         timeout-minutes: 8
         run: |
-          $libs = 'user32 gdi32 shell32 advapi32 dwmapi ole32 oleaut32 uuid d3d11 dxgi dcomp d2d1 d3dcompiler dwrite windowscodecs shlwapi version urlmon runtimeobject'.Split(' ') | ForEach-Object { "-l$_" }
+          $libs = 'user32 gdi32 shell32 advapi32 dwmapi ole32 oleaut32 uuid d3d11 dxgi dcomp d2d1 dwrite windowscodecs shlwapi version urlmon runtimeobject'.Split(' ') | ForEach-Object { "-l$_" }
           clang++ -std=c++20 -O2 -fno-access-control -DUNICODE -D_UNICODE -DNOMINMAX -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/tools.cpp -o out/tools.exe "-Wl,/SUBSYSTEM:CONSOLE" "-Wl,/ENTRY:wmainCRTStartup" @libs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           out/tools.exe pictures

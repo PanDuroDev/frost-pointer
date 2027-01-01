@@ -317,6 +317,64 @@ int wmain(int count, wchar_t** args) {
     Sleep(900);
     Shoot(L"floating");
     Check("the floating window opens", used && mini && IsWindowVisible(mini), std::to_string(m.right - m.left) + "x" + std::to_string(m.bottom - m.top));
+    // dragging it presses the screen: its buttons have to stay
+    if (mini) {
+#ifdef OLD
+        auto ready = [] { return fp_screen_ready(); };
+        auto sink = [] { return fp_screen_draw(1, 0); };
+#else
+        auto ready = [] { return fp_screen_ready(0); };
+        auto sink = [] { return fp_screen_draw(1); };
+#endif
+        auto* self = (MiniWindow*)GetWindowLongPtrW(mini, GWLP_USERDATA);
+        auto covered = [&] {
+            for (HWND w = self->glass; (w = GetWindow(w, GW_HWNDPREV));) if (IsClass(w, L"FrostPointer") && !IsClass(w, L"FrostPointerB") && !IsClass(w, L"FrostPointerM") && IsWindowVisible(w)) return true;
+            return false;
+        };
+        RECT row = self->row;
+        POINT hold{row.left + 60, (row.top + row.bottom) / 2};
+        Move(hold);
+        Sleep(700);
+        Picture before = Look();
+        ready();
+        for (int i = 0; i < 12; i++) sink(), Sleep(16);
+        Sleep(300);
+        Picture after = Look();
+        Save(after, L"floating-pressed");
+        int differ = 0, all = 0;
+        for (int b = 1; b < MiniWindow::bCount; b++) {
+            RECT r = self->Button(b);
+            for (int y = 4; y < 28; y++) for (int x = r.left + 4; x < r.right - 4; x++) {
+                DWORD p = before.At(row.left + x, row.top + y), q = after.At(row.left + x, row.top + y);
+                int d = 0;
+                for (int k = 0; k < 24; k += 8) d = std::max(d, abs((int)(p >> k & 255) - (int)(q >> k & 255)));
+                all++, differ += d > 40;
+            }
+        }
+        Check("the buttons of the floating window stay when the screen is pressed there", differ * 20 < all, std::to_string(differ) + " of " + std::to_string(all) + " pixels changed");
+        Mouse(MOUSEEVENTF_LEFTDOWN);
+        int hidden = 0, off = 0;
+        for (int i = 1; i <= 60; i++) {
+            Mouse(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, hold.x - i * 8, hold.y - i * 5);
+            sink(), Sleep(12);
+            RECT g, b2;
+            GetWindowRect(self->glass, &g), GetWindowRect(self->bar, &b2);
+            off = std::max<int>(off, abs((g.left + g.right) / 2 - (b2.left + b2.right) / 2));
+            hidden += covered();
+        }
+        Shoot(L"floating-dragged");
+#ifndef OLD
+        // what moves is drawn as a whole, and once it rests the hollow alone again
+        for (int i = 0; i < 10; i++) sink(), Sleep(16);
+        Check("the rest of a dragged window keeps up with the hollow", g_screen->large && IsRectEmpty(&g_screen->moving));
+#endif
+        Mouse(MOUSEEVENTF_LEFTUP);
+        fp_screen_hide();
+        Check("and while it is dragged", !hidden && off <= 1, std::to_string(hidden) + " of 60 times covered, off by " + std::to_string(off));
+        Sleep(500);
+        GetWindowRect(mini, &m);
+        inside = {(m.left + m.right) / 2, (m.top + m.bottom) / 2};
+    }
     if (OpenRing(inside)) {
         Check("its ring does not offer another one of the app", g_ring->target->window == page && g_ring->on[aMini]);
         Click(ButtonOf(aMini));
@@ -353,11 +411,25 @@ int wmain(int count, wchar_t** args) {
     Move(middle);
     Sleep(300);
     Picture flat = Look(false);
-    bool ready = fp_screen_ready();
-    if (!ready) Sleep(2200), ready = fp_screen_ready();
+#ifdef OLD
+#define fp_screen_ready(press) fp_screen_ready()
+#define fp_screen_draw(press) fp_screen_draw(press, 0)
+#endif
+#ifndef OLD
+    for (int k = 0; k < 3; k++) {  // what a press costs until it is seen
+        fp_screen_ready(0), Sleep(200);
+        double a = Now(); fp_screen_ready(1);
+        double b = Now(); fp_screen_draw(.2);
+        double c = Now(); fp_screen_draw(.3);
+        printf("time  ready %.2f first %.2f second %.2f ms\n", (b - a) * 1e3, (c - b) * 1e3, (Now() - c) * 1e3);
+        fp_screen_hide(), Sleep(200);
+    }
+#endif
+    bool ready = fp_screen_ready(1);
+    if (!ready) Sleep(2200), ready = fp_screen_ready(1);
     int drawn = 0;
     double from = Now();
-    for (int i = 0; ready && i < 40; i++) drawn += fp_screen_draw(std::min(1., i / 15.), 0);
+    for (int i = 0; ready && i < 40; i++) drawn += fp_screen_draw(std::min(1., i / 15.)) > 0;
     double each = (Now() - from) / 40 * 1000;
     Picture deep = Look();
     Save(deep, L"pressed");

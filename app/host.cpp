@@ -1,6 +1,8 @@
 // The Windows side. Blood asks it what the mouse does, gives it the pictures of the pointer and of the blur, and says when
 // the screen sinks in. The ring and its tools run on a thread of their own, from the files included here.
 #include "common.hpp"
+#include "gpu.hpp"
+#include "shaders.hpp"
 #include "pressed.hpp"
 #include "apps.hpp"
 #include "aside.hpp"
@@ -41,26 +43,20 @@ static void Inform(PCWSTR ar, PCWSTR en) {
     MessageBoxW(nullptr, a ? ar : en, L"Frost Pointer", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | (a ? MB_RTLREADING | MB_RIGHT : 0));
 }
 
-static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
-    if (g_taskbar && message == g_taskbar) Tray(NIM_ADD);
-    switch (message) {
-        case WM_INPUT: {
-            RAWINPUT raw;
-            UINT size = sizeof raw;
-            if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) break;
-            WatchClicks();
-            if (raw.header.dwType != RIM_TYPEMOUSE) break;
-            POINT at;
-            double now = Now();
-            if (GetCursorPos(&at)) {
-                AcquireSRWLockExclusive(&g_pathLock);
-                g_path[g_pathCount++ % ARRAYSIZE(g_path)] = {(double)at.x, (double)at.y, now};
-                ReleaseSRWLockExclusive(&g_pathLock);
-            }
-            g_movedAt = now;
-            static double wokenAt;
-            if (now - wokenAt > .006) wokenAt = now, SetEvent(g_wake);
-            if (USHORT f = raw.data.mouse.usButtonFlags) {
+// Everything the mouse and the keyboard have done since the last look, in one go: a mouse can report a thousand times a second
+static bool ReadInput(HRAWINPUT single, bool& slow) {
+    alignas(8) static BYTE raw[16384];
+    bool any = false, mouse = false;
+    for (bool more = true; more; more = !single) {
+        UINT size = sizeof raw, n = single ? GetRawInputData(single, RID_INPUT, raw, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 : GetRawInputBuffer((RAWINPUT*)raw, &size, sizeof(RAWINPUTHEADER));
+        if (!n || n == (UINT)-1) break;
+        if (!any) WatchClicks();
+        any = true;
+        auto* r = (RAWINPUT*)raw;
+        for (UINT i = 0; i < n; i++, r = NEXTRAWINPUTBLOCK(r)) {
+            if (r->header.dwType != RIM_TYPEMOUSE) continue;
+            mouse = true;
+            if (USHORT f = r->data.mouse.usButtonFlags) {
                 bool swapped = GetSystemMetrics(SM_SWAPBUTTON);
                 int left = swapped ? 2 : 1, right = swapped ? 1 : 2;
                 if (f & RI_MOUSE_LEFT_BUTTON_DOWN) OnButton(left, true);
@@ -68,11 +64,28 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
                 if (f & RI_MOUSE_RIGHT_BUTTON_DOWN) OnButton(right, true);
                 if (f & RI_MOUSE_RIGHT_BUTTON_UP) OnButton(right, false);
             }
-            break;
         }
+    }
+    POINT at;
+    if (!mouse || !GetCursorPos(&at)) return any;
+    double now = Now();
+    AcquireSRWLockExclusive(&g_pathLock);
+    g_path[g_pathCount++ % ARRAYSIZE(g_path)] = {(double)at.x, (double)at.y, now};
+    ReleaseSRWLockExclusive(&g_pathLock);
+    g_movedAt = now;
+    static POINT was;
+    slow = abs(at.x - was.x) + abs(at.y - was.y) < 4, was = at;
+    static double wokenAt;
+    if (now - wokenAt > .010) wokenAt = now, SetEvent(g_wake);
+    return any;
+}
+
+static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (g_taskbar && message == g_taskbar) Tray(NIM_ADD);
+    switch (message) {
         case WM_SETTINGCHANGE:
             // Windows loaded its own pointers again (0x2029: a new pointer size)
-            if (wp == SPI_SETCURSORS || wp == 0x2029) g_reload = true, SetEvent(g_wake);
+            if (wp == SPI_SETCURSORS || wp == 0x2029) g_reload = g_otherPointers = true, SetEvent(g_wake);
             break;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
@@ -91,6 +104,7 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
 }
 
 static DWORD WINAPI Listen(void* ready) {
+    SetThreadDescription(GetCurrentThread(), L"input");
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     WNDCLASSW c{};
@@ -105,12 +119,39 @@ static DWORD WINAPI Listen(void* ready) {
     if (g_host && !RegisterRawInputDevices(devices, 2, sizeof *devices)) DestroyWindow(g_host), g_host = nullptr;
     SetEvent((HANDLE)ready);
     if (!g_host) return 1;
-    MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) TranslateMessage(&m), DispatchMessageW(&m);
+    for (bool on = true; on;) {
+        MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        bool slow = false, any = ReadInput(nullptr, slow);
+        // what came in meanwhile is taken one by one: Windows only lets the thread sleep when it has looked at everything
+        for (MSG m; on && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) {
+            if (m.message == WM_QUIT) on = false;
+            else if (m.message == WM_INPUT) any |= ReadInput((HRAWINPUT)m.lParam, slow), DefWindowProcW(m.hwnd, m.message, m.wParam, m.lParam);
+            else DispatchMessageW(&m);
+        }
+        // let some more movements come together; anything else is answered at once
+        if (on && any) MsgWaitForMultipleObjectsEx(0, nullptr, slow ? 8 : 4, QS_ALLINPUT & ~(QS_RAWINPUT | QS_MOUSE | QS_KEY), 0);
+    }
     if (g_hook) UnhookWindowsHookEx(g_hook), g_hook = nullptr;
     Tray(NIM_DELETE);
     DestroyWindow(g_host);
     return 0;
+}
+
+// Which of the pointers of Windows this is, 0: none
+static int IdOf(HCURSOR cursor, double now) {
+    static HCURSOR known[ARRAYSIZE(kIds)], last;
+    static int lastId;
+    static double lookedAt = -10;
+    if (g_otherPointers.exchange(false)) lookedAt = -10;
+    if (cursor == last && now - lookedAt < 3) return lastId;
+    if (now - lookedAt >= 3) {
+        lookedAt = now;
+        for (size_t i = 0; i < ARRAYSIZE(kIds); i++) known[i] = LoadCursorW(nullptr, MAKEINTRESOURCEW(kIds[i]));
+    }
+    last = cursor, lastId = 0;
+    for (size_t i = 0; i < ARRAYSIZE(kIds); i++)
+        if (known[i] == cursor) { lastId = kIds[i]; break; }
+    return lastId;
 }
 
 static HCURSOR MakePointer(const uint8_t* art, int size, int hotX, int hotY, bool icon) {
@@ -163,6 +204,7 @@ int32_t fp_guard() {
     PROCESS_INFORMATION pi;
     if (path.empty() || !CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return 1;
     CloseHandle(pi.hThread);
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);  // from here on it only waits
     WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hProcess);
     BringAllBack();
@@ -190,6 +232,7 @@ int32_t fp_start() {
     // kept out of the picture of the pressed screen, which lies right below it
     if (g_blur && !SetWindowDisplayAffinity(g_blur, WDA_EXCLUDEFROMCAPTURE)) Log(L"Blur stays in captures: %u", GetLastError());
     g_screen = std::make_unique<Screen>();
+    SetThreadDescription(GetCurrentThread(), L"pointer");
     g_threads[0] = CreateThread(nullptr, 0, Listen, ready, 0, &g_inputThread);
     if (!g_threads[0]) return 0;
     WaitForSingleObject(ready, INFINITE);
@@ -223,7 +266,6 @@ void fp_poll(Input* in) {
     POINT at;
     if (GetCursorPos(&at)) last = at;
     at = last;
-    HWND front = GetForegroundWindow();
     int wanted = g_settings.bothButtons ? 3 : 1;
     double now = Now();
     in->now = now;
@@ -242,18 +284,20 @@ void fp_poll(Input* in) {
     if (g_screenChanged.exchange(false)) g_screen->Close();
     in->menu = MenuOpen();
     in->reload = g_reload.exchange(false);
+    if (in->reload) g_screen->Close();  // its size may have changed
     in->quit = g_quit;
-    in->over_panel = IsSystemPanel(front) || IsSystemPanel(GetAncestor(WindowFromPoint(at), GA_ROOT));
-    if (now - looked > .3 || in->presses) looked = now, full = g_settings.skipFullscreen && IsFullscreen(front, MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST));
+    HWND front = nullptr;
+    static double panelAt = -10;
+    static bool panel;
+    static POINT panelBy;
+    if (in->presses || now - panelAt > (at.x != panelBy.x || at.y != panelBy.y ? .05 : .5)) panelBy = at, panelAt = now, panel = IsSystemPanel(front = GetForegroundWindow()) || IsSystemPanel(GetAncestor(WindowFromPoint(at), GA_ROOT));
+    in->over_panel = panel;
+    if (now - looked > .3 || in->presses) looked = now, full = g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST));
     in->fullscreen = full;
     CURSORINFO ci{};
     ci.cbSize = sizeof ci;
     in->seen = -1;
-    if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING)) {
-        in->seen = 0;
-        for (int id : kIds)
-            if (ci.hCursor && ci.hCursor == LoadCursorW(nullptr, MAKEINTRESOURCEW(id))) { in->seen = id; break; }
-    }
+    if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING)) in->seen = ci.hCursor ? IdOf(ci.hCursor, now) : 0;
 }
 
 // The last movements, oldest first
@@ -336,26 +380,38 @@ int32_t fp_show(const uint8_t* pixels, size_t length, int32_t x, int32_t y, int3
 
 void fp_hide() { ShowWindow(g_blur, SW_HIDE); }
 
-// The screen that sinks in. ready: 1 when it can be shown where the pointer is
-int32_t fp_screen_ready() {
+// The screen that sinks in. 1 when it can be shown where the pointer is. press: somebody presses there now
+int32_t fp_screen_ready(int32_t press) {
     POINT at;
-    return GetCursorPos(&at) && g_screen->Ready(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), Now());
+    if (!GetCursorPos(&at)) return 0;
+    if (press) {
+        // the buttons of this program answer to a press themselves
+        HWND below = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        if (IsClass(below, L"FrostPointer") && !(IsClass(below, kMiniClass) && !IsClass(below, kMiniBarClass))) return 0;
+    }
+    return g_screen->Ready(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), Now()) && !(press && g_screen->Hides(at));
 }
 
-// One picture of it; waits for the screen's refresh. 0: it can't go on
-int32_t fp_screen_draw(double press, int32_t still) {
+// One picture of it. 0: it can't go on, 2: nothing had to be drawn
+int32_t fp_screen_draw(double press) {
     POINT at;
-    if (GetCursorPos(&at) && g_screen->Draw(at, (float)press, still, Now(), g_blur)) return 1;
-    g_screen->Hide();
-    return 0;
+    int done = GetCursorPos(&at) ? g_screen->Draw(at, (float)press, Now(), g_blur) : 0;
+    if (!done) g_screen->Hide();
+    return done;
 }
 
 void fp_screen_hide() { g_screen->Hide(); }
 
-// Ready for the next press, or nothing read while nobody is there
-void fp_screen_watch(int32_t on) {
-    if (!on) { if (g_screen->Reading()) g_screen->Pause(); }
-    else if (!g_screen->Reading()) fp_screen_ready();
+// 2: ready for the next press, 1: nothing is read while nobody is there, 0: nothing is kept either
+void fp_screen_watch(int32_t how) {
+    static bool given = false;  // the memory, back to Windows: once, when everything has come to rest
+    if (how) given = false;
+    if (!how) {
+        if (g_screen->Opened()) g_screen->Close();
+        if (!given) given = true, _heapmin(), SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+    }
+    else if (how == 1) { if (g_screen->Reading()) g_screen->Pause(); }
+    else if (!g_screen->Reading()) fp_screen_ready(0);
 }
 
 // Waits until shortly before the screen shows the next picture

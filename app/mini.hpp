@@ -178,15 +178,43 @@ class MiniWindow {
         return easel.End(marks.data()) && pour();
     }
 
-    // Right above the picture, or on its upper end where the screen ends
+    // The bar lies right above the picture, or on its upper end where the screen ends
+    RECT RowOf(const RECT& r) const {
+        MONITORINFO mi{sizeof mi};
+        GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi);
+        int top = std::max((int)r.top - Size(kRow + kAbove), (int)mi.rcWork.top + Size(4));
+        return {r.left, top, r.right, top + strip};
+    }
+
+    // Picture, bar and glass move in one step, so that none of them stays behind. Near an edge of the screen it holds on to it
+    void Drag(POINT p) {
+        RECT r;
+        GetWindowRect(window, &r);
+        int w = r.right - r.left, h = r.bottom - r.top, x = p.x - grip.x, y = p.y - grip.y, gap = Size(24), catch_ = Size(12);
+        MONITORINFO mi{sizeof mi};
+        GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi);
+        auto snap = [&](int v, int lo, int hi) { return abs(v - lo) < catch_ ? lo : abs(v - hi) < catch_ ? hi : v; };
+        x = snap(x, mi.rcWork.left + gap, mi.rcWork.right - w - gap);
+        y = snap(y, mi.rcWork.top + Above() + gap / 2, mi.rcWork.bottom - h - gap);
+        if (x == r.left && y == r.top) return;
+        RECT to{x, y, x + w, y + h};
+        row = RowOf(to);
+        constexpr UINT flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        HDWP all = BeginDeferWindowPos(3);
+        if (all) all = DeferWindowPos(all, window, nullptr, x, y, 0, 0, flags);
+        if (all) all = DeferWindowPos(all, bar, nullptr, row.left, row.top, 0, 0, flags);
+        if (POINT g = Corner(); all && drawn) all = DeferWindowPos(all, glass, nullptr, g.x, g.y, 0, 0, flags);
+        if (!all || !EndDeferWindowPos(all)) row = {}, SetWindowPos(window, nullptr, x, y, 0, 0, flags);  // that places the others too
+        // timers wait while the mouse moves, but what shines through the glass shall keep up
+        if (Now() - last > .03) Live();
+        Wake();
+    }
+
     void Place() {
         if (!bar) return;
         RECT r;
         GetWindowRect(window, &r);
-        MONITORINFO mi{sizeof mi};
-        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi);
-        int top = std::max((int)r.top - Size(kRow + kAbove), (int)mi.rcWork.top + Size(4));
-        RECT now{r.left, top, r.right, top + strip};
+        RECT now = RowOf(r);
         if (EqualRect(&now, &row)) return;
         bool wide = now.right - now.left != row.right - row.left;
         row = now;
@@ -291,14 +319,7 @@ class MiniWindow {
             case WM_MOUSEWHEEL: Scale(powf(1.1f, GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA), p); return 0;
             case WM_MOUSEMOVE: {
                 if (dragging && !(wp & MK_LBUTTON)) ReleaseCapture();
-                if (dragging) {  // the picture moves, and the bar goes with it
-                    RECT r;
-                    ClientToScreen(bar, &p);
-                    GetWindowRect(window, &r);
-                    SetWindowPos(window, nullptr, r.left + p.x - grip.x, r.top + p.y - grip.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-                    grip = p;
-                    return 0;
-                }
+                if (dragging) { GetCursorPos(&p); Drag(p); return 0; }
                 if (!tracking) {
                     TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, bar, 0};
                     tracking = TrackMouseEvent(&t);
@@ -312,7 +333,7 @@ class MiniWindow {
                 if (ButtonAt(p) < 0 && message == WM_LBUTTONDBLCLK) { Press(bBack); return 0; }
                 SetCapture(bar);
                 pressed = ButtonAt(p), dragging = pressed < 0;
-                if (dragging) ClientToScreen(bar, &p), grip = p;
+                if (dragging) { RECT r; GetWindowRect(window, &r); ClientToScreen(bar, &p), grip = {p.x - r.left, p.y - r.top}; }
                 Redraw();
                 return 0;
             case WM_LBUTTONUP: {
