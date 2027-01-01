@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'CI only' }
 $source = Get-Content -Encoding UTF8 app/update.inc
-. ([scriptblock]::Create(($source[1..($source.Length - 3)] -join [Environment]::NewLine)))
+. ([scriptblock]::Create(($source[1..($source.Length - 2)] -join [Environment]::NewLine)))
 $current = '1.2.0'
 $root = Join-Path $env:RUNNER_TEMP ('Frost fixture ' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $root
@@ -54,3 +54,17 @@ foreach ($name in 'fail.exe','success.exe') {
         Verify $target $file
     }
 }
+
+# Exercise the actual embedded command, install signal, process exit and readiness handshake.
+$exe = Join-Path $root 'fixture.exe'
+Copy-Item out/tools.exe $exe
+Copy-Item out/tools.exe (Join-Path $root 'payload.exe')
+[IO.File]::AppendAllText($exe, 'old')
+$process = Start-Process -FilePath $exe -ArgumentList '--fixture' -PassThru
+if (!$process.WaitForExit(30000) -or $process.ExitCode -ne 0) { throw 'Embedded updater failed' }
+for ($i = 0; $i -lt 150; $i++) {
+    Start-Sleep -Milliseconds 100
+    if ((Get-Item -LiteralPath $exe).Length -eq $file.size -and !(Get-ChildItem $root -Filter 'fixture.exe.*')) { break }
+}
+Verify $exe $file
+if (Get-ChildItem $root -Filter 'fixture.exe.*') { throw 'Update not acknowledged' }

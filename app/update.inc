@@ -69,6 +69,9 @@ function Update-Frost {
     try {
         $app = Get-Process -Id $appId
         $guard = Get-Process -Id $guardId
+        # Keep both process handles valid even if shutdown finishes before WaitForExit.
+        $null = $app.Handle
+        $null = $guard.Handle
         $target = $app.Path
         if (!$target -or $target -ne $guard.Path) { throw 'Unknown guard' }
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -100,5 +103,4 @@ function Update-Frost {
         if ($stage) { [IO.File]::Delete($stage) }
     }
 }
-Update-Frost
 )update"

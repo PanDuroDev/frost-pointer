@@ -209,6 +209,11 @@ int wmain(int count, wchar_t** args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WCHAR here[8];
     if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", here, 8)) return puts("This moves the mouse and clicks; it only runs on GitHub."), 1;
+    if (count == 2 && !wcscmp(args[1], L"--fixture")) {
+        Updates::Init(GetCurrentProcessId(), 0, false);
+        if (!Updates::Check(true)) return 1;
+        return WaitFor(20000, [] { return Updates::Closing(); }) < 0 ? 1 : 0;
+    }
     if (count == 3 && !wcscmp(args[1], L"--updated")) {
         Updates::restart = wcstoul(args[2], nullptr, 10);
         if (!Updates::restart || wcsstr(args[0], L"fail.exe")) return 1;

@@ -4,6 +4,7 @@ namespace Updates {
 static DWORD guard, restart;
 static bool restarted;
 static HANDLE stop, install, worker;
+static bool background;
 static std::mutex lock;
 
 static std::wstring EventName(PCWSTR prefix, DWORD id) {
@@ -34,7 +35,7 @@ static bool Check(bool automatic) {
         worker = nullptr;
     }
 #ifdef FROST_UPDATE_FIXTURE
-    return FixtureCheck(automatic);
+    if (!guard) return FixtureCheck(automatic);
 #endif
     if (!install || !guard) return false;
     WCHAR dir[MAX_PATH];
@@ -47,11 +48,15 @@ static bool Check(bool automatic) {
         L";$guardId=" + std::to_wstring(guard) + L";$automatic=" + std::to_wstring(automatic) +
         L";$arabic=" + std::to_wstring(UseArabic()) + L";"
 #include "update.inc"
-        L"\"";
+#ifdef FROST_UPDATE_FIXTURE
+#include "../tests/fixture.inc"
+#endif
+        L"Update-Frost\"";
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) return false;
     CloseHandle(pi.hThread);
+    background = automatic;
     worker = pi.hProcess;
     return true;
 }
@@ -60,6 +65,9 @@ static bool Closing() {
     if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return true;
     if (!install || WaitForSingleObject(install, 0) != WAIT_OBJECT_0) return false;
     std::lock_guard<std::mutex> hold(lock);
+#ifndef FROST_UPDATE_FIXTURE
+    if (background && Setting(L"autoUpdate", 0) != 1) return false;
+#endif
     return worker && WaitForSingleObject(worker, 0) == WAIT_TIMEOUT;
 }
 }

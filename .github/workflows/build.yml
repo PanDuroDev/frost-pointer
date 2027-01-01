@@ -38,7 +38,6 @@ jobs:
         run: |
           blood test frost
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          blood test frost --seeds 0:300
       - name: Build
         run: |
           New-Item -ItemType Directory -Force out, pictures | Out-Null
@@ -68,6 +67,8 @@ jobs:
       - name: Verify offline release and restart fixtures
         shell: powershell
         run: ./tests/update.ps1
+      - name: Run all Blood seeds
+        run: blood test frost --seeds 0:300
       - name: Smaller pictures
         if: always()
         working-directory: pictures
