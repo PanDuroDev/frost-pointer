@@ -64,7 +64,7 @@ $process = Start-Process -FilePath $exe -ArgumentList '--fixture' -PassThru
 if (!$process.WaitForExit(30000) -or $process.ExitCode -ne 0) { throw 'Embedded updater failed' }
 for ($i = 0; $i -lt 150; $i++) {
     Start-Sleep -Milliseconds 100
-    if ((Get-Item -LiteralPath $exe).Length -eq $file.size -and !(Get-ChildItem $root -Filter 'fixture.exe.*')) { break }
+    if ((Get-Item -LiteralPath $exe).Length -eq $file.size -and !(Get-ChildItem -LiteralPath $root | Where-Object { $_.Name.StartsWith('fixture.exe.') })) { break }
 }
 Verify $exe $file
-if (Get-ChildItem $root -Filter 'fixture.exe.*') { throw 'Update not acknowledged' }
+if (Get-ChildItem -LiteralPath $root | Where-Object { $_.Name.StartsWith('fixture.exe.') }) { Get-ChildItem -LiteralPath $root; throw 'Update not acknowledged' }
