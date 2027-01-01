@@ -2,31 +2,61 @@
 namespace frost
 
 pub struct Trail {
+    /// How far the blur has come in, 0 to 1.
     ease: f64
     /// How long the streak is now, in pixels.
     reach: f64
     shown: bool
     fast_at: f64
+    /// The picture before this one.
+    was: Sample
+    /// The velocity, and how steady it has been lately (0 to 1).
+    vx: f64
+    vy: f64
+    sure: f64
+    knots: Vec<Sample>
 }
 
-pub fn Trail.new() -> Trail { Trail { ease: 0.0, reach: 0.0, shown: false, fast_at: -10.0 } }
+pub fn Trail.new() -> Trail {
+    Trail { ease: 0.0, reach: 0.0, shown: false, fast_at: -10.0, was: Sample { x: 0.0, y: 0.0, t: -10.0 }, vx: 0.0, vy: 0.0, sure: 0.0, knots: [] }
+}
+
+/// How much of the way to a new value to go in `dt` seconds: the same on a slow screen and on a fast one.
+priv fn toward(dt: f64, rate: f64) -> f64 { 1.0 - std.f64.exp(-dt * rate) }
 
 /// The next picture. `from`: the speed from which there is a full blur, in pixels per second. Gives whether there is one, and
 /// puts the way it follows into `path`.
 pub fn Trail.follow(mut tr: Trail, samples: [Sample], x: f64, y: f64, now: f64, size: f64, span: f64, from: f64, mut path: Vec<Sample>) -> bool {
-    let speed = recent(samples, now, span, mut path)
-    let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
+    let end = Sample { x, y, t: now }
+    recent(samples, end, span, mut tr.knots)
+    let speed = pace(tr.knots, 0.024)
+    let dt = std.f64.clamp(now - tr.was.t, 0.001, 0.05)
     if !tr.shown {
         tr.ease = 0.0
         tr.reach = 0.0
     }
-    tr.ease += (target - tr.ease) * (if target > tr.ease { 0.6 } else { 0.25 })
+    let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
+    tr.ease += (target - tr.ease) * toward(dt, if target > tr.ease { 55.0 } else { 17.0 })
+
+    let (vx, vy) = velocity(tr.knots, 0.016)
+    let off = ((vx - tr.vx) * (vx - tr.vx) + (vy - tr.vy) * (vy - tr.vy)).sqrt()
+    let fast_now = (vx * vx + vy * vy).sqrt()
+    let sure = std.f64.clamp(1.25 - off / (fast_now * 0.5 + 60.0), 0.0, 1.0)
+    tr.sure += (sure - tr.sure) * toward(dt, if sure > tr.sure { 30.0 } else { 90.0 })
+    tr.vx += (vx - tr.vx) * toward(dt, 70.0)
+    tr.vy += (vy - tr.vy) * toward(dt, 70.0)
+
+    curve(tr.knots, mut path)
+    let length = way(path)
+    let moved = if tr.shown && now - tr.was.t < 0.05 { apart(tr.was, end) } else { 0.0 }
+    tr.was = end
     let fast = if tr.shown { tr.reach > 0.8 } else { speed > from * 0.35 }
     if fast { tr.fast_at = now }
-    tr.shown = path.len() > 1 && now - tr.fast_at < 0.03
-    if tr.shown {
-        aim(mut path, x, y, now)
-        tr.reach = streak(way(path), size, span) * tr.ease
-    }
-    tr.shown
+    tr.shown = path.len() > 1 && length > 0.5 && now - tr.fast_at < 0.03
+    if !tr.shown { return false }
+    // at least back to where it was in the picture before, or a fast movement would fall into separate pictures
+    let joined = moved * 1.1 * std.f64.min(1.0, span / SPAN)
+    tr.reach = std.f64.min(length, std.f64.max(streak(length, size, span) * tr.ease, joined))
+    lead(mut path, tr.vx, tr.vy, tr.sure)
+    true
 }

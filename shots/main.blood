@@ -106,7 +106,7 @@ pub fn main() needs { std.sys.Fs } fails { std.sys.IoError } {
                 let x: i64 = 300
                 let y = 30 + i.to_i64() * 95
                 let path = movement(x.to_f64(), y.to_f64(), speeds[i], if round == 1 { 90.0 } else { 0.0 })
-                let f = smear.draw(sprite, 0, path, 1.0, frost.SPAN, 0.5)
+                let f = smear.draw(sprite, 0, path, frost.streak(frost.way(path), 27.0, frost.SPAN), 0.5)
                 let left = half * 700 + (f.x - x) * 2 + 330 + round * 320
                 blur.lay(smear.out, f.w, f.h, left, f.y * 2, 2)
             }

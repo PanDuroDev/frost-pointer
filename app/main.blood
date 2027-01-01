@@ -99,10 +99,8 @@ fn run() needs { Host } {
     let path: Vec<frost.Sample> = []
     let last = io.now
     let look_at: f64 = 0.0
-    let fast_at: f64 = 0.0
     let check_at: f64 = 0.0
-    let ease: f64 = 0.0
-    let reach: f64 = 0.0
+    let trail = frost.Trail.new()
     let pressed = false
     let visible = false
     let sinking = false
@@ -150,30 +148,19 @@ fn run() needs { Host } {
 
         // motion blur: it takes the place of the pointer while that moves fast
         let blurring = false
-        if wish.blur != 0 && idle < 0.1 && io.fullscreen == 0 && io.menu == 0 {
+        if wish.blur != 0 && idle < wish.blur_length + 0.06 && io.fullscreen == 0 && io.menu == 0 && look.current >= 0 && io.seen > 0 && io.over_panel == 0 {
             let have = Host.path(mut samples)
-            let speed = frost.recent(samples.view_of()[0..have], now, wish.blur_length, mut path)
-            let from = wish.blur_speed * io.dpi / 2.54
             // it comes in gently from a quarter of that speed on
-            let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
-            if !visible {
-                ease = 0.0
-                reach = 0.0
-            }
-            ease += (target - ease) * (if target > ease { 0.6 } else { 0.25 })
-            // once it is there it stays until the pointer has come together again
-            let fast = if visible { reach > 0.8 } else { speed > from * 0.35 }
-            if fast { fast_at = now }
-            if path.len() > 1 && now - fast_at < 0.03 && look.current >= 0 && io.seen > 0 && io.over_panel == 0 {
-                frost.aim(mut path, io.x, io.y, now)
+            let from = wish.blur_speed * io.dpi / 2.54
+            if trail.follow(samples.view_of()[0..have], io.x, io.y, now, pointers.px.to_f64(), wish.blur_length, from, mut path) {
                 let k = look.current.to_u64()
                 let down = spring.x > 0.5 && wish.press_pointer != 0
                 let id = look.current * 2 + (if down { 1 } else { 0 })
-                let frame = if down { smear.draw(pointers.down[k], id, path, ease, wish.blur_length, wish.blur_strength) } else { smear.draw(pointers.up[k], id, path, ease, wish.blur_length, wish.blur_strength) }
-                reach = frame.reach
+                let frame = if down { smear.draw(pointers.down[k], id, path, trail.reach, wish.blur_strength) } else { smear.draw(pointers.up[k], id, path, trail.reach, wish.blur_strength) }
                 blurring = Host.show(smear.out, frame.x.to_i32(), frame.y.to_i32(), frame.w.to_i32(), frame.h.to_i32()) != 0
             }
         }
+        if !blurring { trail.shown = false }
 
         // look at the pointer often only while it is being used
         let used = idle < 0.25

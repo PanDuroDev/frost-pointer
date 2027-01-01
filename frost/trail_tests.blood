@@ -100,3 +100,24 @@ test "after stopping it only gets shorter and is gone soon" (seed: u64, mut t: s
         assert shots[i].reach >= 0.0 && shots[i].reach < 1.0e5
     }
 }
+
+test "the streak is made of exactly one pointer" (seed: u64, mut t: std.Tape) {
+    // without making it denser, spreading must neither lose nor add anything
+    let sprite = still(ARROW_KIND, 27, 1.0)
+    let smear = Smear.new()
+    let r = part(mut t, 60.0, 400.0)
+    let path: Vec<Sample> = []
+    for i in 0..60u64 {
+        let a = i.to_f64() * 4.0 / r
+        path.push(Sample { x: 500.0 + r * std.f64.cos(a), y: 500.0 + r * std.f64.sin(a), t: i.to_f64() * 0.001 })
+    }
+    let f = smear.draw(sprite, 0, path, part(mut t, 0.0, 60.0), 0.0)
+    let had: f64 = 0.0
+    let has: f64 = 0.0
+    for i in 0..sprite.size * sprite.size { had += sprite.pixels[i * 4 + 3].to_f64() }
+    for i in 0..(f.w * f.h).to_u64() {
+        has += smear.out[i * 4 + 3].to_f64()
+        assert smear.out[i * 4] <= smear.out[i * 4 + 3]
+    }
+    assert (has - had).abs() < had * 0.04
+}

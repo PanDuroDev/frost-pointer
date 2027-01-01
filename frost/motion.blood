@@ -43,68 +43,135 @@ pub fn Spring.step(mut s: Spring, dt: f64, target: f64) {
 
 pub fn Spring.settled(s: Spring, target: f64) -> bool { (s.x - target).abs() < 0.002 && s.v.abs() < 0.02 }
 
-/// Puts the path of the last `span` seconds into `path`, oldest first, and gives the speed now in pixels per second.
-pub fn recent(samples: [Sample], now: f64, span: f64, mut path: Vec<Sample>) -> f64 {
+/// Puts the places of the last `span` seconds and the one now into `path`, oldest first. What came before a pause is no part of it.
+pub fn recent(samples: [Sample], end: Sample, span: f64, mut path: Vec<Sample>) {
     path.clear()
     let n = samples.len()
-    let length: f64 = 0.0
-    let i = n
-    while i > 1 && samples[i - 1].t > now - 0.02 {
-        // Windows tells of a movement before it has moved the pointer, so what comes after a pause may belong to before it
-        if samples[i - 1].t - samples[i - 2].t <= PAUSE { length += apart(samples[i - 1], samples[i - 2]) }
-        i -= 1
-    }
+    let start = end.t - span
     let first = n
-    while first > 0 && samples[first - 1].t >= now - span { first -= 1 }
-    // one point from before, so that the path reaches back to its start
-    if first > 0 && first < n {
+    let later = end.t
+    while first > 0 && samples[first - 1].t >= start && later - samples[first - 1].t <= PAUSE {
+        first -= 1
+        later = samples[first].t
+    }
+    // one point from before, so that the path reaches back to its start; after a pause the old point says nothing
+    if first > 0 && later - samples[first - 1].t <= PAUSE && samples[first - 1].t < start {
         let a = samples[first - 1]
-        let b = samples[first]
-        let k = (now - span - a.t) / std.f64.max(1.0e-6, b.t - a.t)
-        // after a pause the old point says nothing about this movement
-        if b.t - a.t > PAUSE { k = 1.0 }
-        path.push(Sample { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, t: now - span })
+        let b = if first < n { samples[first] } else { end }
+        let k = (start - a.t) / std.f64.max(1.0e-6, b.t - a.t)
+        path.push(Sample { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, t: start })
     }
-    for j in first..n { path.push(samples[j]) }
-    length / 0.02
-}
-
-/// The speed between two moments, `from` and `to` seconds ago.
-priv fn velocity(path: [Sample], now: f64, from: f64, to: f64) -> (f64, f64) {
-    let have = false
-    let a = Sample { x: 0.0, y: 0.0, t: 0.0 }
-    let b = a
-    for p in path {
-        if p.t >= now - from && p.t <= now - to {
-            if !have { a = p }
-            b = p
-            have = true
-        }
-    }
-    let dt = b.t - a.t
-    if have && dt > 0.003 { ((b.x - a.x) / dt, (b.y - a.y) / dt) } else { (0.0, 0.0) }
-}
-
-/// Ends the path where the pointer is now. Windows shows a picture a moment later than the mouse moves, so a
-/// steady movement is carried on for that moment; not while it slows down, or it would run past its goal.
-pub fn aim(mut path: Vec<Sample>, x: f64, y: f64, now: f64) {
-    if path.is_empty() { return }
-    let end = Sample { x, y, t: now }
-    let (ax, ay) = velocity(path, now, 0.024, 0.010)
-    let (bx, by) = velocity(path, now, 0.012, 0.0)
-    let before = (ax * ax + ay * ay).sqrt()
-    let lately = (bx * bx + by * by).sqrt()
-    let last = path[path.len() - 1]
-    if apart(last, end) < 0.5 && now - last.t > 0.006 { lately = 0.0 }  // standing still
-    if before > 1.0 && lately > 1.0 {
-        let same = (ax * bx + ay * by) / (before * lately)
-        let steady = std.f64.clamp(lately / before * 2.0 - 1.0, 0.0, 1.0) * std.f64.clamp(same * 3.0 - 2.0, 0.0, 1.0)
-        let ahead = 0.009 * steady
-        let limit = std.f64.min(1.0, 60.0 / (lately * ahead + 1.0e-6))
-        end.x += bx * ahead * limit
-        end.y += by * ahead * limit
+    for j in first..n {
+        if samples[j].t < end.t - 0.0005 { path.push(samples[j]) }
     }
     path.push(end)
+}
+
+/// Where the path was `ago` seconds before its end, or its beginning.
+priv fn back(path: [Sample], ago: f64) -> Sample {
+    let t = path[path.len() - 1].t - ago
+    let i = path.len() - 1
+    while i > 0 && path[i - 1].t > t { i -= 1 }
+    if i == 0 { return path[0] }
+    let a = path[i - 1]
+    let b = path[i]
+    let k = (t - a.t) / std.f64.max(1.0e-6, b.t - a.t)
+    Sample { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, t }
+}
+
+/// The speed along the path in its last `over` seconds, in pixels per second.
+pub fn pace(path: [Sample], over: f64) -> f64 {
+    if path.len() < 2 { return 0.0 }
+    let p = path[path.len() - 1]
+    let from = back(path, over)
+    let length: f64 = 0.0
+    let i = path.len() - 1
+    while i > 0 && path[i - 1].t > from.t {
+        length += apart(path[i], path[i - 1])
+        p = path[i - 1]
+        i -= 1
+    }
+    length += apart(p, from)
+    // measured over the whole time even if there is less of it: the first movement alone is no speed yet
+    length / over
+}
+
+/// The velocity in the last `over` seconds.
+pub fn velocity(path: [Sample], over: f64) -> (f64, f64) {
+    if path.len() < 2 { return (0.0, 0.0) }
+    let b = path[path.len() - 1]
+    let a = back(path, over)
+    if b.t - a.t < over * 0.7 { return (0.0, 0.0) }
+    ((b.x - a.x) / (b.t - a.t), (b.y - a.y) / (b.t - a.t))
+}
+
+/// How fast the movement goes through knot `i`, from the ones around it.
+priv fn slope(a: f64, b: f64, c: f64, ab: f64, bc: f64) -> f64 { ((b - a) / ab * bc + (c - b) / bc * ab) / (ab + bc) }
+
+/// A round way through all the knots, in short pieces. The mouse is only read now and then; straight lines between these
+/// places would show corners in the streak.
+pub fn curve(knots: [Sample], mut path: Vec<Sample>) {
+    path.clear()
+    let n = knots.len()
+    if n == 0 { return }
+    path.push(knots[0])
+    for i in 1..n {
+        let a = knots[i - 1]
+        let b = knots[i]
+        let h = std.f64.max(1.0e-4, b.t - a.t)
+        // at the ends there is nothing on one side: as if it went on like in the piece next to it
+        let sx = (b.x - a.x) / h
+        let sy = (b.y - a.y) / h
+        let (ax, ay) = (sx, sy)
+        let (bx, by) = (sx, sy)
+        if i > 1 {
+            let o = knots[i - 2]
+            let g = std.f64.max(1.0e-4, a.t - o.t)
+            ax = slope(o.x, a.x, b.x, g, h)
+            ay = slope(o.y, a.y, b.y, g, h)
+        }
+        if i + 1 < n {
+            let c = knots[i + 1]
+            let g = std.f64.max(1.0e-4, c.t - b.t)
+            bx = slope(a.x, b.x, c.x, h, g)
+            by = slope(a.y, b.y, c.y, h, g)
+        }
+        if i == 1 && n > 2 {
+            ax = 2.0 * sx - bx
+            ay = 2.0 * sy - by
+        }
+        if i + 1 == n && n > 2 {
+            bx = 2.0 * sx - ax
+            by = 2.0 * sy - ay
+        }
+        // never so fast that it would swing past the knots
+        let chord = apart(a, b)
+        let most = 2.0 * chord / h
+        let va = (ax * ax + ay * ay).sqrt()
+        let vb = (bx * bx + by * by).sqrt()
+        let ka: f64 = if va > most { most / va } else { 1.0 }
+        let kb: f64 = if vb > most { most / vb } else { 1.0 }
+        let pieces = std.f64.clamp((chord / 4.0).ceil(), 1.0, 40.0).to_u64()
+        for j in 1..=pieces {
+            let u = j.to_f64() / pieces.to_f64()
+            let v = 1.0 - u
+            let p = v * v * (1.0 + 2.0 * u)
+            let q = u * u * (1.0 + 2.0 * v)
+            let r = u * v * v * h
+            let s = u * u * v * h
+            path.push(Sample { x: a.x * p + b.x * q + ax * ka * r - bx * kb * s, y: a.y * p + b.y * q + ay * ka * r - by * kb * s, t: a.t + h * u })
+        }
+    }
+}
+
+/// Windows shows a picture a moment later than the mouse moves, so a steady movement (`sure` 1) is carried on for that moment;
+/// not while it changes, or it would run past its goal.
+pub fn lead(mut path: Vec<Sample>, vx: f64, vy: f64, sure: f64) {
+    let speed = (vx * vx + vy * vy).sqrt()
+    let ahead = std.f64.min(speed * 0.009, 24.0) * sure
+    if path.is_empty() || ahead < 0.25 { return }
+    let end = path[path.len() - 1]
+    path.push(Sample { x: end.x + vx / speed * ahead, y: end.y + vy / speed * ahead, t: end.t })
 }
 
 /// How long the streak is for a path of this length. It follows the speed, but comes gently to a limit, so that
