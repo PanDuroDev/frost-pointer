@@ -300,6 +300,8 @@ MediaSession Target::Player() const {
 #include "picture.hpp"
 
 // The window itself, also where others cover it; the whole screen for the desktop
+static bool FinishPicture(const Target& target, std::vector<DWORD>& picture, int cw, int ch, bool edit, bool& cancelled);
+
 static bool Capture(const Target& target, bool& cancelled) {
     RECT whole{}, seen{};
     if (target.app) {
@@ -350,7 +352,11 @@ static bool Capture(const Target& target, bool& cancelled) {
     ReleaseDC(nullptr, screen);
     if (!ok) return false;
 
-    if (Setting(L"editPicture", 0) && !PictureEditor{picture, cw, ch}.Run(target.monitor)) {
+    return FinishPicture(target, picture, cw, ch, Setting(L"editPicture", 0), cancelled);
+}
+
+static bool FinishPicture(const Target& target, std::vector<DWORD>& picture, int cw, int ch, bool edit, bool& cancelled) {
+    if (edit && !PictureEditor{picture, cw, ch}.Run(target.monitor)) {
         cancelled = true;
         return false;
     }

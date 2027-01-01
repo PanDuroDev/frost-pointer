@@ -47,7 +47,7 @@ static bool KeyDown(int key) { return GetAsyncKeyState(key) < 0; }
 
 static bool ShortcutHeld() {
     const auto& s = g_settings;
-    return s.menu && KeyDown(VK_CONTROL) == !!(s.menu & kMenuCtrl) && KeyDown(VK_SHIFT) == !!(s.menu & kMenuShift) && KeyDown(VK_MENU) == !!(s.menu & kMenuAlt) && !KeyDown(VK_LWIN) && !KeyDown(VK_RWIN);
+    return !(g_excluded & kNoKeys) && s.menu && KeyDown(VK_CONTROL) == !!(s.menu & kMenuCtrl) && KeyDown(VK_SHIFT) == !!(s.menu & kMenuShift) && KeyDown(VK_MENU) == !!(s.menu & kMenuAlt) && !KeyDown(VK_LWIN) && !KeyDown(VK_RWIN);
 }
 
 // Only there while the keys of the shortcut are held or the ring is open

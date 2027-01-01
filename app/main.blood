@@ -17,6 +17,7 @@ struct Input {
     menu: i32
     reload: i32
     quit: i32
+    paused: i32
 }
 
 /// The settings that matter here.
@@ -88,7 +89,7 @@ fn run() needs { Host } {
     give_all(pointers)
     Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0).pixels, 32)
 
-    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0 }
+    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0, paused: 0 }
     Host.poll(mut io)
     let wish = Wishes { blur_strength: 0.5, blur_length: frost.SPAN, blur_speed: 16.0, blur: 1, push_screen: 1, press_pointer: 1, transitions: 1 }
     Host.wishes(mut wish)
@@ -118,6 +119,11 @@ fn run() needs { Host } {
             give_all(pointers)
             look = frost.Look.new(wish.transitions != 0)
             smear = frost.Smear.new()
+        }
+        look.soft = wish.transitions != 0 && io.paused == 0
+        if io.paused != 0 {
+            pressed = false
+            spring = frost.Spring { x: 0.0, v: 0.0 }
         }
         let idle = now - io.moved_at
 

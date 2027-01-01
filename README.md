@@ -20,7 +20,9 @@
 
 من «اختصارات الأدوات» اختر لكل أداة Ctrl + Alt مع حرف إنجليزي أو رقم، أو أحد زرّي الماوس الجانبيين. الاختصارات متوقفة في البداية وتعمل على النافذة تحت المؤشر. منها تقدر توسّط النافذة أو تنقلها لنصف الشاشة. من «أدوات القائمة الدائرية» تقدر تخفي أدوات بدون تعطيل اختصاراتها. لو أخفيت كل الأدوات المتاحة يبقى التصوير.
 
-فعّل تحرير لقطة النافذة أو الشاشة لو تبي تقص الصورة أو تعتّم جزءًا منها. اسحب للتحديد ثم اختر الأمر. Enter للحفظ والنسخ وEsc للإلغاء. تصوير المنطقة يفتح أداة ويندوز كالعادة. تقدر أيضًا تختار نسخ اللون بصيغة RGB بدل HEX.
+فعّل تحرير لقطة النافذة أو الشاشة لو تبي تقص الصورة أو تعتّم جزءًا منها. اسحب للتحديد ثم اختر الأمر. Enter للحفظ والنسخ وEsc للإلغاء. تصوير المنطقة يفتح أداة ويندوز كالعادة، إلا إذا فعّلت «تحرير لقطة المنطقة داخل التطبيق». وقتها اسحب على الشاشة اللي عليها المؤشر لتحديد الجزء المطلوب.
+
+من قائمة الأيقونة تقدر توقف التأثيرات مؤقتًا وتعيدها بنفس الخيار. في «استثناءات التطبيقات» اختر برنامجًا مفتوحًا لتعطيل التأثيرات أو الاختصارات والقائمة أو كليهما أثناء نشاطه. تُحفظ الاستثناءات حسب مسار البرنامج. تقدر أيضًا تختار نسخ اللون بصيغة RGB بدل HEX.
 
 البرامج اللي تجيب مؤشراتها الخاصة معها تبقى على مؤشراتها.
 
@@ -32,7 +34,9 @@ Ctrl + left click opens the ring: pictures of a window or an area, text and colo
 
 Under Tool shortcuts, assign Ctrl + Alt and a letter or digit, or a mouse side button. All are off initially. Tools act under the pointer, including left half, right half and center window. Show in ring hides tools independently. Capture stays available if all applicable tools are hidden.
 
-Turn on editing for window and screen captures to drag a selection, crop or black it out, and undo the last edit. Enter saves and copies, Esc cancels. Area capture still uses Windows Snipping Tool. RGB copying is optional.
+Turn on editing for window and screen captures to drag a selection, crop or black it out, and undo the last edit. Enter saves and copies, Esc cancels. Area capture still uses Windows Snipping Tool unless you enable Edit area captures in Frost. Drag on the pointer's monitor to select the area.
+
+Pause effects from the tray until you resume or restart. Under App exceptions, choose a running app to turn off effects, shortcuts and the ring, or both while it is in the foreground. Exceptions are saved by executable path. RGB copying is optional.
 
 - `frost/` – drawing, motion, blur and the pointer logic, with tests. Plain Blood, no access to anything outside.
 - `app/main.blood` – the program. `host.cpp` is what it asks Windows for; every other tool has a file of its own.

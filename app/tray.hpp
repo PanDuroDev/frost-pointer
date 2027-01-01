@@ -10,6 +10,7 @@ struct Option { PCWSTR key, ar, en; int standard; std::vector<Choice> choices; }
 
 static const std::vector<Option>& Options() {
     static const std::vector<Option> all = {
+        {L"editArea", L"تحرير لقطة المنطقة داخل التطبيق", L"Edit area captures in Frost", 0, {}},
         {L"editPicture", L"تحرير لقطة النافذة أو الشاشة قبل الحفظ", L"Edit window or screen capture before saving", 0, {}},
         {L"rgb", L"نسخ اللون بصيغة RGB", L"Copy colors as RGB", 0, {}},
         {L"blur", L"تأثير الحركة", L"Motion blur", 1, {}},
@@ -84,10 +85,35 @@ static std::wstring KeyLabel(int key, bool ar) {
     return std::wstring(L"Ctrl + Alt + ") + (WCHAR)key;
 }
 
+static BOOL CALLBACK CollectApps(HWND w, LPARAM lp) {
+    if (!IsWindowVisible(w) || !GetWindowTextLengthW(w) || (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return TRUE;
+    auto& apps = *(std::vector<std::wstring>*)lp;
+    auto path = PathOf(pid);
+    if (!path.empty() && std::find(apps.begin(), apps.end(), path) == apps.end()) apps.push_back(path);
+    return TRUE;
+}
+
 static void ShowTrayMenu(HWND window) {
     enum { mClose = 1, mStart = 2, mFirst = 100 };
     bool ar = UseArabic();
     HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (g_paused ? MF_CHECKED : 0), 3, ar ? L"إيقاف التأثيرات مؤقتًا" : L"Pause effects");
+    HMENU exceptions = CreatePopupMenu();
+    std::vector<std::wstring> apps;
+    EnumWindows(CollectApps, (LPARAM)&apps);
+    std::sort(apps.begin(), apps.end());
+    for (size_t i = 0; i < apps.size() && i < 30000; i++) {
+        HMENU sub = CreatePopupMenu();
+        int flags = Exceptions(apps[i]);
+        AppendMenuW(sub, MF_STRING | (flags & kNoEffects ? MF_CHECKED : 0), 4000 + i * 2, ar ? L"تعطيل التأثيرات" : L"Disable effects");
+        AppendMenuW(sub, MF_STRING | (flags & kNoKeys ? MF_CHECKED : 0), 4001 + i * 2, ar ? L"تعطيل الاختصارات والقائمة" : L"Disable shortcuts and ring");
+        AppendMenuW(exceptions, MF_POPUP, (UINT_PTR)sub, PathFindFileNameW(apps[i].c_str()));
+    }
+    AppendMenuW(menu, MF_POPUP | (apps.empty() ? MF_GRAYED : 0), (UINT_PTR)exceptions, ar ? L"استثناءات التطبيقات" : L"App exceptions");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     std::vector<std::pair<PCWSTR, int>> picks;
     bool lines = false;
     for (auto& o : Options()) {
@@ -135,7 +161,15 @@ static void ShowTrayMenu(HWND window) {
     SetForegroundWindow(window);
     int got = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0), at.x, at.y, 0, window, nullptr);
     DestroyMenu(menu);
-    if (got >= 1000) {
+    if (got == 3) PauseEffects();
+    else if (got >= 4000 && (size_t)(got - 4000) / 2 < apps.size()) {
+        auto& path = apps[(got - 4000) / 2];
+        int flags = Exceptions(path) ^ (got % 2 ? kNoKeys : kNoEffects);
+        if (!WritePrivateProfileStringW(L"apps", AppKey(path).c_str(), flags ? std::to_wstring(flags).c_str() : nullptr, SettingsFile().c_str()))
+            MessageBoxW(window, Say().failed, L"Frost Pointer", MB_ICONWARNING);
+        UpdateApp();
+    }
+    else if (got >= 1000) {
         if (!Bind(window, (got - 1000) / 100, got % 100, true))
             MessageBoxW(window, ar ? L"تعذّر تعيين الاختصار" : L"Could not assign shortcut", L"Frost Pointer", MB_ICONWARNING);
         WatchClicks();

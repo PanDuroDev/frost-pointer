@@ -239,6 +239,27 @@ int wmain(int count, wchar_t** args) {
         Key(VK_CONTROL, true), Key(VK_MENU, true), Key('J', true);
         Key('J', false), Key(VK_MENU, false), Key(VK_CONTROL, false);
     };
+    auto exclude = [&](PCWSTR flags) {
+        WritePrivateProfileStringW(L"apps", AppKey(Myself()).c_str(), flags, SettingsFile().c_str());
+        SendMessageW(g_host, WM_SETTINGCHANGE, 0, 0);
+    };
+    Click(at);
+    Sleep(250);
+    exclude(L"3");
+    pin();
+    Check("app exceptions block keys and effects", EffectsOff() && (g_excluded & kNoKeys) && !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST));
+    Check("the app can use its own shortcut", RegisterHotKey(nullptr, 901, MOD_CONTROL | MOD_ALT, 'J'));
+    UnregisterHotKey(nullptr, 901);
+    exclude(L"1");
+    Check("effects alone can be disabled", EffectsOff() && !(g_excluded & kNoKeys));
+    exclude(nullptr);
+    PauseEffects();
+    Input paused{};
+    fp_poll(&paused);
+    Check("pause suppresses presses and blur", paused.paused && !paused.presses && paused.fullscreen && paused.over_panel);
+    PauseEffects();
+    fp_poll(&paused);
+    Check("resume effects", !paused.paused);
     pin();
     Check("shortcut pins the window under the pointer", WaitFor(1500, [&] { return GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST; }) >= 0);
     pin();
@@ -333,6 +354,35 @@ int wmain(int count, wchar_t** args) {
         Check("cancel leaves the clipboard alone", WaitFor(1500, [&] { return !IsWindow(editorWindow); }) >= 0 && !IsClipboardFormatAvailable(CF_DIB));
     }
     SaveSetting(L"editPicture", 0);
+    SaveSetting(L"editArea", 1);
+    ClearClipboard();
+    used = Use(at, aArea);
+    Check("choose a region for editing", used && WaitFor(3000, [] { return FindWindowW(L"FrostPointerArea", nullptr) != nullptr; }) >= 0);
+    Sleep(600);
+    Move({300, 250});
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    Glide({300, 250}, {620, 450});
+    Mouse(MOUSEEVENTF_LEFTUP);
+    editorWindow = nullptr;
+    Check("area opens in the same editor", WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    if (editorWindow) {
+        SetForegroundWindow(editorWindow);
+        Sleep(300);
+        Shoot(L"area-picture");
+        Key(VK_RETURN, true), Key(VK_RETURN, false);
+        bool rightSize = false;
+        if (WaitFor(4000, [] { return IsClipboardFormatAvailable(CF_DIB); }) >= 0 && OpenClipboard(nullptr)) {
+            HANDLE data = GetClipboardData(CF_DIB);
+            if (auto* header = (BITMAPINFOHEADER*)GlobalLock(data)) {
+                rightSize = abs(header->biWidth - 320) <= 2 && abs(header->biHeight - 200) <= 2;
+                GlobalUnlock(data);
+            }
+            CloseClipboard();
+        }
+        Check("save copies just the selected area", rightSize);
+    }
+    SaveSetting(L"editArea", 0);
+    Sleep(1800);
     Check("RGB uses red first", ColorText(0x409CFF, true) == L"rgb(64, 156, 255)");
 
     // a colour

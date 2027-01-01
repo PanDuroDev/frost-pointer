@@ -144,7 +144,9 @@ struct AreaGlass {
     }
 };
 
-static void TakeText(HMONITOR monitor) {
+static void TakeArea(HMONITOR monitor, bool picture) {
+    std::vector<DWORD> selected;
+    int width = 0, height = 0;
     MONITORINFO mi{sizeof mi};
     if (!GetMonitorInfoW(monitor, &mi)) return;
     RECT m = mi.rcMonitor;
@@ -184,7 +186,7 @@ static void TakeText(HMONITOR monitor) {
             SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)&s);
             RegisterHotKey(window, 1, MOD_NOREPEAT, VK_ESCAPE);
             ShowWindow(window, SW_SHOWNOACTIVATE);
-            Tell(true, Say().choose);
+            Tell(true, picture ? Say().action[aArea] : Say().choose);
             // it never stays in the way: it goes after a while, and when the mod stops
             double born = Now(), until = born + 25, last = born;
             Pace pace;
@@ -221,7 +223,13 @@ static void TakeText(HMONITOR monitor) {
         RECT r = AreaOf(s), all{0, 0, s.w, s.h};
         IntersectRect(&r, &r, &all);
         int w = r.right - r.left, h = r.bottom - r.top;
-        if (s.done && !s.cancelled && w > 5 && h > 5) {
+        if (s.done && !s.cancelled && w > 5 && h > 5 && picture) {
+            width = w, height = h;
+            selected.resize((size_t)w * h);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    selected[(size_t)y * w + x] = bits[0][(size_t)(r.top + y) * s.w + r.left + x] | 0xFF000000;
+        } else if (s.done && !s.cancelled && w > 5 && h > 5) {
             // small screen text is read much better when it is enlarged, with some room around it
             int grow = std::clamp(2600 / std::max(w, h), 1, 3), pad = 20, bw = w * grow + 2 * pad, bh = h * grow + 2 * pad;
             std::vector<DWORD> big((size_t)bw * bh, bits[0][(size_t)r.top * s.w + r.left]);
@@ -249,4 +257,10 @@ static void TakeText(HMONITOR monitor) {
         DeleteDC(*dcs[i]);
     }
     ReleaseDC(nullptr, screen);
+    if (!selected.empty()) {
+        Target t{};
+        t.monitor = monitor;
+        bool cancelled = false, good = FinishPicture(t, selected, width, height, true, cancelled);
+        if (!cancelled) Tell(good, good ? Say().saved : Say().failed);
+    }
 }

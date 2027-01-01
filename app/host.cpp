@@ -22,7 +22,7 @@ struct Input {
     double now, x, y, moved_at, dpi;
     int32_t held, presses;      // the buttons that press
     int32_t seen;               // the number of the pointer on screen, 0: a foreign one, -1: none
-    int32_t over_panel, fullscreen, menu, reload, quit;
+    int32_t over_panel, fullscreen, menu, reload, quit, paused;
 };
 struct Wishes {  // the settings that Blood needs
     double blur_strength, blur_length, blur_speed;
@@ -85,6 +85,7 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
     if (g_taskbar && message == g_taskbar) Tray(NIM_ADD);
     switch (message) {
         case WM_SETTINGCHANGE:
+            if (g_keyWindow) UpdateApp();
             // Windows loaded its own pointers again (0x2029: a new pointer size)
             if (wp == SPI_SETCURSORS || wp == 0x2029) g_reload = g_otherPointers = true, SetEvent(g_wake);
             break;
@@ -123,7 +124,11 @@ static DWORD WINAPI Listen(void* ready) {
     // the keyboard only to know when Ctrl, Shift or Alt goes down
     RAWINPUTDEVICE devices[] = {{1, 2, RIDEV_INPUTSINK, g_host}, {1, 6, RIDEV_INPUTSINK, g_host}};
     if (g_host && !RegisterRawInputDevices(devices, 2, sizeof *devices)) DestroyWindow(g_host), g_host = nullptr;
+    HWINEVENTHOOK foreground = nullptr;
     if (g_host) {
+        g_keyWindow = g_host;
+        foreground = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, ForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+        UpdateApp();
         for (int i = 0; i < kTools; i++)
             if (!Bind(g_host, i, Setting((L"shortcut" + std::to_wstring(i)).c_str(), 0), false))
                 Log(L"Shortcut unavailable for tool %d", i);
@@ -143,6 +148,7 @@ static DWORD WINAPI Listen(void* ready) {
         // let some more movements come together; anything else is answered at once
         if (on && any) MsgWaitForMultipleObjectsEx(0, nullptr, slow ? 8 : 4, QS_ALLINPUT & ~(QS_RAWINPUT | QS_MOUSE | QS_KEY), 0);
     }
+    if (foreground) UnhookWinEvent(foreground);
     if (g_hook) UnhookWindowsHookEx(g_hook), g_hook = nullptr;
     Tray(NIM_DELETE);
     DestroyWindow(g_host);
@@ -305,7 +311,10 @@ void fp_poll(Input* in) {
     if (in->presses || now - panelAt > (at.x != panelBy.x || at.y != panelBy.y ? .05 : .5)) panelBy = at, panelAt = now, panel = IsSystemPanel(front = GetForegroundWindow()) || IsSystemPanel(GetAncestor(WindowFromPoint(at), GA_ROOT));
     in->over_panel = panel;
     if (now - looked > .3 || in->presses) looked = now, full = g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST));
-    in->fullscreen = full;
+    bool off = EffectsOff();
+    in->paused = off;
+    in->fullscreen = full || off;
+    if (off) in->over_panel = 1, in->presses = in->held = 0;
     CURSORINFO ci{};
     ci.cbSize = sizeof ci;
     in->seen = -1;

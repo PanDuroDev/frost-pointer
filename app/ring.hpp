@@ -838,14 +838,15 @@ class RingMenu {
                 break;
             case aArea:
                 Hide();
-                Aside([] {
+                Aside([t] {
                     DwmFlush();
+                    if (Setting(L"editArea", 0)) { DwmFlush(); TakeArea(t->monitor, true); return; }
                     if ((INT_PTR)ShellExecuteW(nullptr, L"open", L"ms-screenclip:", nullptr, nullptr, SW_SHOWNORMAL) <= 32) Tell(false, Say().failed);
                 });
                 break;
             case aText:
                 Hide();
-                Aside([t] { DwmFlush(), DwmFlush(), TakeText(t->monitor); });
+                Aside([t] { DwmFlush(), DwmFlush(), TakeArea(t->monitor, false); });
                 break;
             case aColor:
                 Hide();
