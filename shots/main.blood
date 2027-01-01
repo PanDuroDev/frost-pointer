@@ -74,7 +74,7 @@ fn movement(x: f64, y: f64, speed: f64, r: f64) -> Vec<frost.Sample> {
         }
     }
     let path: Vec<frost.Sample> = []
-    let _ = frost.recent(all, 10.0, frost.SPAN, mut path)
+    let _ = frost.recent(all, frost.Sample { x, y, t: 10.0 }, frost.SPAN, mut path)
     path
 }
 
