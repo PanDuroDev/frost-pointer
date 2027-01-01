@@ -62,6 +62,9 @@ static BOOL CALLBACK CollectApps(HWND w, LPARAM lp) {
 }
 #include "update.hpp"
 
+// The longest step a motion takes from one picture to the next. The tests shorten it, to see it under way on a slow computer
+static double g_longStep = .5;
+
 struct Choice { PCWSTR ar, en; int value; };
 enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes, kBinding, kPause, kApps };
 struct Row {
@@ -367,6 +370,17 @@ class Panel {
             if (GetIconInfo(cursor, &info)) {
                 GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof b, &b);
                 if (info.hbmColor) DrawIconEx(dc, std::max<int>(0, (n - b.bmWidth) / 2), std::max<int>(0, (n - b.bmHeight) / 2), cursor, 0, 0, 0, nullptr, DI_NORMAL), any = true;
+                else if (b.bmWidth) {
+                    // one without colours turns what lies below it into its opposite: on white that shows its shape
+                    std::fill_n(px, n * n, 0xFFFFFF);
+                    DrawIconEx(dc, std::max<int>(0, (n - b.bmWidth) / 2), std::max<int>(0, (n - b.bmHeight / 2) / 2), cursor, 0, 0, 0, nullptr, DI_NORMAL);
+                    GdiFlush();
+                    for (int i = 0; i < n * n; i++) {
+                        DWORD a = 255 - (px[i] & 255);
+                        px[i] = a << 24 | (dark ? a * 0x10101 : 0);
+                    }
+                    any = true;
+                }
                 if (info.hbmColor) DeleteObject(info.hbmColor);
                 DeleteObject(info.hbmMask);
             }
@@ -583,7 +597,7 @@ class Panel {
                         float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + kPress, pressed == id ? 1.f : 0.f), on = Over(id) || pressed == id ? 1.f : 0.f, over = At(id + kOver, on), tall = At(id + kOverHigh, on), z = Shown(mid - 14, 28), gx = id == pulling ? pullX.x : 0, gy = id == pulling ? pullY.x : 0;
                         if (z > .05f) {
                             float gw_ = bw / 2 + 2.2f * over + 2.5f * press + fabsf(gx) * .25f, gh_ = (14 + 1.4f * tall + 1.1f * press + fabsf(gy) * .25f) * z;
-                            high.push_back(Piece(bx + bw / 2 + gx - gw_, mid + gy - gh_, 2 * gw_, 2 * gh_, gh_, red || sure ? 0xFF453A : dark ? 0x56565F : 0xC2C2CA, .84f));  // on a plain page clear glass has nothing to bend: it has a colour of its own
+                            high.push_back(Piece(bx + bw / 2 + gx - gw_, mid + gy - gh_, 2 * gw_, 2 * gh_, gh_, red || sure ? 0xFF453A : dark ? 0x46464E : 0xE2E2E8, red || sure ? .84f : .95f));  // on a plain page clear glass has nothing to bend: it has a colour of its own
                         }
                         bx += gx;
                         if (r.kind == kBinding) {
@@ -737,7 +751,7 @@ class Panel {
         if (IsIconic(window)) return false;
         double now = Now();
         static thread_local double last = now;
-        float dt = (float)std::clamp(now - last, .001, .5);
+        float dt = (float)std::clamp(now - last, .001, g_longStep);
         last = now;
         bool more = false;
         for (auto& [id, to] : target) {

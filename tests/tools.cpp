@@ -374,6 +374,15 @@ int wmain(int count, wchar_t** args) {
     // the ring
     Check("Ctrl and a click open the ring", OpenRing(at), g_ring->target ? Utf8(g_ring->target->name) : "");
     Shoot(L"ring");
+    Click({1200, 700});
+    WaitFor(1500, [] { return !g_ring->shown; });
+    SaveSetting(L"theme", 1);
+    Check("light glass has black signs", OpenRing(at) && g_ring->Black());
+    Shoot(L"ring-light");
+    Click({1200, 700});
+    WaitFor(1500, [] { return !g_ring->shown; });
+    SaveSetting(L"theme", 0);
+    OpenRing(at);
     Move(ButtonOf(aColor));
     Sleep(400);
     Shoot(L"ring-hover");
@@ -697,6 +706,19 @@ int wmain(int count, wchar_t** args) {
         };
         rest();
         Shoot(L"settings-pointer");
+        Check("all six pointers are shown", self->shapes.size() == 6 && std::all_of(self->shapes.begin(), self->shapes.end(), [](auto& s) { return (bool)s; }));
+        // under way: the switch and the choice as clear lenses
+        g_longStep = .03;
+        Click(spot(Panel::kPage + 1));
+        Check("the choice of a page travels as a lens", WaitFor(15000, [&] { return self->travel > .8f; }) >= 0);
+        Shoot(L"settings-travel");
+        rest();
+        Click(spot(option(L"blur")));
+        Check("a switch opens into a lens while it crosses", WaitFor(15000, [&] { auto m = self->moves.find(option(L"blur") + Panel::kPress); return m != self->moves.end() && m->second.x > .7f; }) >= 0);
+        Shoot(L"settings-crossing");
+        rest();
+        Click(spot(option(L"blur"))), rest();
+        g_longStep = .5;
         Click(spot(Panel::kPage + 1)), Move({60, 800}), rest();
         Shoot(L"settings-motion");
         Click(spot(option(L"blur"))), rest();
@@ -769,6 +791,9 @@ int wmain(int count, wchar_t** args) {
         Click(spot(option(L"autoUpdate"))), rest();
         Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), rest();
         Shoot(L"settings-light");
+        Click(spot(option(L"theme") * 20 + 2)), Move({60, 800}), rest();
+        Shoot(L"settings-dark");
+        Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), rest();
         Click(spot(option(L"theme") * 20 + 2)), rest();
         Click(spot(option(L"language") * 20 + 1)), Move({60, 800}), rest();
         Check("the language changes in the open window", still() && self->ar);

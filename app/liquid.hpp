@@ -53,7 +53,8 @@ class Shine {
     bool Step(Light& light, float dt) {
         bool held = down || Now() - downAt < .2;
         float w = held ? 26.f : 15, z = held ? .8f : 1, goal = held ? 1.f : 0.f;
-        for (int i = 0; i < 4; i++) riseV += ((goal - rise) * w * w - 2 * z * w * riseV) * dt / 4, rise += riseV * dt / 4;
+        int parts = std::max(4, (int)ceilf(dt / .004f));
+        for (int i = 0; i < parts; i++) riseV += ((goal - rise) * w * w - 2 * z * w * riseV) * dt / parts, rise += riseV * dt / parts;
         glowing += ((Now() - downAt < .2 ? 1.f : 0.f) - glowing) * (1 - expf(-dt * (Now() - downAt < .2 ? 60 : 5.5f)));
         spread += (1 - spread) * (1 - expf(-dt * 5));
         bool on = held || fabsf(rise) > .004f || glowing > .004f;

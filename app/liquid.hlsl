@@ -157,6 +157,7 @@ float3 darkRim(float3 c, float2 pos, float2 n, float2 from, float within, float 
     c *= dimmed(1 - exp(-h * h) * (right * .9 + up * .5 + left * .4 + down * .3) * .15);
 
     float rim = max(px * 1.1, unit), line_ = 1 - smoothstep(0, rim * 1.6, abs(d + rim * 1.8)), fall = exp(-ly * ly / (900 * unit * unit));
+    line_ *= lerp(.3, 1, saturate((halfMin - 12) / 16));  // on a small button the line of light would be a border
     float studio = right * right * fall * .9 + down * down * .2 + left * left * .55, facing = saturate(dot(n, from)), away = saturate(-dot(n, from)), lean = aim.z * .4;
     float reach = clamp(1.1 * halfMin, 24, 96), into = saturate(within / max(min(.58 * halfMin, reach), 1)), look = reach * (1 - into);
     float2 edge = pos + n * within * scale, across = float2(-n.y, n.x) * reach * .7 * scale;
