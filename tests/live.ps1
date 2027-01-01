@@ -9,7 +9,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 public static class Live {
-    [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type; public int dx, dy, data, flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type, pad; public int dx, dy, data, flags, time, pad2; public IntPtr extra; }
     [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool icon; public int x, y; public IntPtr mask, color; }
     [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int type, width, height, stride; public short planes, bpp; public IntPtr bits; }
     [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int size, flags; public IntPtr cursor; public int x, y; }
@@ -25,16 +25,9 @@ public static class Live {
     [DllImport("user32")] static extern int GetSystemMetrics(int i);
     [DllImport("user32")] static extern bool SetProcessDPIAware();
     [DllImport("winmm")] static extern int timeBeginPeriod(int ms);
-    [StructLayout(LayoutKind.Sequential)] struct MOUSEKEYS { public int size, flags, max, time, ctrl, r1, r2; }
-    [DllImport("user32")] static extern bool SystemParametersInfoW(int a, int n, ref MOUSEKEYS k, int f);
-    // GitHub's computers have no mouse, and Windows shows no pointer then. The mouse made of keys counts as one
-    public static void Plug() {
-        var k = new MOUSEKEYS { size = 28, flags = 0x3, max = 40, time = 3000 };
-        SystemParametersInfoW(0x37, 28, ref k, 0);
-    }
     static void Send(int flags, double x, double y) {
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
-        SendInput(1, new[] { new INPUT { dx = (int)(x * 65535 / (w - 1)), dy = (int)(y * 65535 / (h - 1)), flags = flags } }, Marshal.SizeOf(typeof(INPUT)));
+        if (1 != SendInput(1, new[] { new INPUT { dx = (int)(x * 65535 / (w - 1)), dy = (int)(y * 65535 / (h - 1)), flags = flags } }, Marshal.SizeOf(typeof(INPUT)))) throw new Exception("the mouse could not be moved");
     }
     public static void Init() { SetProcessDPIAware(); timeBeginPeriod(1); }
     public static void Move(double x, double y) { Send(0x8001, x, y); }
@@ -90,7 +83,6 @@ function WaitFor($ms, [scriptblock]$what) {
     return -1
 }
 [Live]::Init()
-[Live]::Plug()
 New-Item -ItemType Directory -Force $Out | Out-Null
 $form = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 40; Top = 40; Width = 900; Height = 620; BackColor = 'SteelBlue'; TopMost = $true }
 $form.Show(); [Windows.Forms.Application]::DoEvents()
