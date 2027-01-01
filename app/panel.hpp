@@ -1,0 +1,861 @@
+#pragma once
+// The settings: a window of two layers of liquid glass. The body lets through what lies behind the window; on it float the side
+// bar, the knobs and the chosen pieces, and they bend what is drawn on the body below them.
+
+static constexpr WCHAR kPanelClass[] = L"FrostPointerPanel";
+static constexpr WCHAR kHome[] = L"https://github.com/PanDuroDev/frost-pointer";
+
+// Starting with Windows, for this user only
+static constexpr WCHAR kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", kRunName[] = L"FrostPointer";
+
+static std::wstring Myself() {
+    WCHAR path[1024] = L"";
+    DWORD n = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+    return n && n < ARRAYSIZE(path) ? path : L"";
+}
+
+static bool StartsWithWindows() {
+    WCHAR line[1100] = L"";
+    DWORD size = sizeof line;
+    return !RegGetValueW(HKEY_CURRENT_USER, kRun, kRunName, RRF_RT_REG_SZ, nullptr, line, &size) && !_wcsicmp(line, (L"\"" + Myself() + L"\"").c_str());
+}
+
+static void StartWithWindows(bool on) {
+    std::wstring line = L"\"" + Myself() + L"\"";
+    if (on) RegSetKeyValueW(HKEY_CURRENT_USER, kRun, kRunName, REG_SZ, line.c_str(), (DWORD)((line.size() + 1) * sizeof(WCHAR)));
+    else RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, kRunName);
+}
+
+static void Quit() {
+    g_quit = true;
+    SetEvent(g_wake);
+    if (g_menuWindow) PostMessageW(g_menuWindow, WM_NULL, 0, 0);
+    if (HWND w = g_panel) PostMessageW(w, WM_CLOSE, 0, 0);
+}
+
+static void SaveSetting(PCWSTR name, int value) {
+    WritePrivateProfileStringW(L"frost", name, std::to_wstring(value).c_str(), SettingsFile().c_str());
+    LoadSettings();
+    // only what changes the pointers themselves paints them again
+    if (!wcscmp(name, L"size") || !wcscmp(name, L"white")) g_reload = true;
+    if (!wcscmp(name, L"dentSize")) g_screenChanged = true;
+    g_wishes = true;
+    SetEvent(g_wake);
+}
+
+struct Choice { PCWSTR ar, en; int value; };
+enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes };
+struct Row {
+    int kind;
+    PCWSTR key, ar, en, arMore = nullptr, enMore = nullptr;
+    int standard = 0, lo = 0, hi = 0, step = 1;
+    PCWSTR unit = L"";
+    std::vector<Choice> choices = {};
+    PCWSTR needs = nullptr;  // means something only while this one is on
+};
+struct Group { PCWSTR ar, en; std::vector<Row> rows; };
+struct Page { PCWSTR ar, en; UINT32 color; const char* sign; std::vector<Group> groups; };
+
+static const std::vector<Page>& Pages() {
+    static const std::vector<Page> all = {
+        {L"المؤشر", L"Pointer", 0x8E8E93, "M7 4 L7 18 L10.6 14.8 L13 20 L15.4 18.9 L13 13.8 L17.8 13.4 Z", {
+            {L"الشكل", L"Look", {
+                {kShapes, L"shapes", L"", L""},
+                {kPick, L"white", L"اللون", L"Color", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"أسود", L"Black", 0}, {L"أبيض", L"White", 1}}},
+                {kSlider, L"size", L"الحجم", L"Size", nullptr, nullptr, 100, 50, 250, 5, L"%"}}},
+            {L"السلوك", L"Behavior", {
+                {kToggle, L"pressPointer", L"يصغر مع الضغط", L"Shrinks when pressed", nullptr, nullptr, 1},
+                {kToggle, L"transitions", L"تبديل ناعم بين الأشكال", L"Smooth changes between shapes", nullptr, nullptr, 1}}}}},
+        {L"الحركة", L"Motion", 0x0A84FF, "M3.5 8 L11 8 M5.5 12 L13 12 M3.5 16 L11 16 M14.5 6.5 L20.5 12 L14.5 17.5", {
+            {L"تأثير الحركة", L"Motion blur", {
+                {kToggle, L"blur", L"تأثير الحركة", L"Motion blur", L"المؤشر يترك أثراً ناعماً لما يتحرك بسرعة", L"The pointer leaves a soft streak when it moves fast", 1},
+                {kTry, L"try", L"", L""}}},
+            {L"ضبط الأثر", L"The streak", {
+                {kSlider, L"blurTime", L"الطول", L"Length", nullptr, nullptr, 40, 10, 120, 2, L" ms", {}, L"blur"},
+                {kSlider, L"blurStrength", L"الكثافة", L"Density", nullptr, nullptr, 50, 1, 100, 1, L"%", {}, L"blur"},
+                {kSlider, L"blurFrom", L"يبدأ من سرعة", L"Starts at a speed of", nullptr, nullptr, 16, 3, 80, 1, L" cm/s", {}, L"blur"}}}}},
+        {L"الضغط", L"Press", 0xFF9F0A, "M12 10.2 A1.8 1.8 0 1 0 12 13.8 A1.8 1.8 0 1 0 12 10.2 Z M12 6.6 A5.4 5.4 0 1 0 12 17.4 A5.4 5.4 0 1 0 12 6.6 Z M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z", {
+            {L"الشاشة", L"The screen", {
+                {kToggle, L"pushScreen", L"تنخفض مكان الضغط", L"Sinks in where it is pressed", nullptr, nullptr, 1},
+                {kSlider, L"dent", L"العمق", L"Depth", nullptr, nullptr, 50, 5, 150, 5, L"%", {}, L"pushScreen"},
+                {kSlider, L"dentSize", L"الاتساع", L"Width", nullptr, nullptr, 190, 80, 400, 10, L" px", {}, L"pushScreen"},
+                {kToggle, L"bothButtons", L"مع الزر الأيمن أيضاً", L"With the right button too", nullptr, nullptr, 0, 0, 0, 1, L"", {}, L"pushScreen"}}}}},
+        {L"القائمة الدائرية", L"Ring", 0xBF5AF2, "M12 3.5 A8.5 8.5 0 0 1 20.5 12 M20 15 A8.5 8.5 0 0 1 9 20 M6 18 A8.5 8.5 0 0 1 9 4 M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z", {
+            {L"تفتح بـ", L"Opens with", {
+                {kList, L"menu", L"", L"", nullptr, nullptr, kMenuCtrl, 0, 0, 1, L"", {{L"Ctrl + كلك يسار", L"Ctrl + left click", kMenuCtrl}, {L"Ctrl + كلك يمين", L"Ctrl + right click", kMenuCtrl | kMenuRight},
+                    {L"Ctrl + Shift + كلك يسار", L"Ctrl + Shift + left click", kMenuCtrl | kMenuShift}, {L"Alt + كلك يسار", L"Alt + left click", kMenuAlt}, {L"إيقاف", L"Off", 0}}}}},
+            {L"الحجم", L"Size", {{kSlider, L"menuSize", L"حجم القائمة", L"Size of the ring", nullptr, nullptr, 100, 70, 200, 5, L"%"}}},
+            {L"الأزرار", L"Buttons", {{kTool, L"ringHide", L"", L""}}}}},
+        {L"عام", L"General", 0x636366, "M5 7 L13 7 M17 7 L19 7 M15 4.8 A2.2 2.2 0 1 0 15 9.2 A2.2 2.2 0 1 0 15 4.8 Z M5 17 L7 17 M11 17 L19 17 M9 14.8 A2.2 2.2 0 1 0 9 19.2 A2.2 2.2 0 1 0 9 14.8 Z", {
+            {L"التشغيل", L"Running", {
+                {kStart, L"start", L"يشتغل مع ويندوز", L"Start with Windows"},
+                {kToggle, L"skipFullscreen", L"يتوقف في الألعاب وملء الشاشة", L"No effects in full screen apps", nullptr, nullptr, 1}}},
+            {L"هذه النافذة", L"This window", {
+                {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
+                {kPick, L"theme", L"المظهر", L"Appearance", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
+                {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
+            {L"Frost Pointer", L"Frost Pointer", {
+                {kButton, L"home", L"صفحة المشروع والتحديثات", L"Project page and updates", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"فتح", L"Open", 0}}},
+                {kButton, L"reset", L"إرجاع كل الإعدادات لأصلها", L"Put all settings back", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إرجاع", L"Reset", 0}}},
+                {kButton, L"quit", L"إغلاق البرنامج", L"Close the program", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إغلاق", L"Quit", 0}}}}}}},
+    };
+    return all;
+}
+
+class Panel {
+    static constexpr float M = 46, kIn = 10, kSide = 206, kHead = 62, kPad = 26;  // what the shadow needs around it; the side bar; the head
+    static constexpr int kShut = 1, kDown = 2, kZoom = 3, kPage = 10, kOption = 100;
+    struct Colors { UINT32 body, text, soft, card, line, track, knob; float bodyAlpha, cardAlpha, lineAlpha, trackAlpha; } c{};
+    struct Spot { int id; float x, y, w, h; };
+
+    HWND window = nullptr, glass = nullptr;
+    HDC memory = nullptr;
+    HBITMAP section = nullptr;
+    HGDIOBJ old = nullptr;
+    BYTE* bits = nullptr;
+    int gw = 0, gh = 0;
+    float scale = 1, W = 780, H = 560;
+    Easel below, above;
+    Liquid body, lens;
+    Watcher watch;
+    std::vector<BYTE> behind, inkBelow, inkAbove, first, seen, second, got;
+    std::vector<Drop> low, high;
+    std::vector<Spot> spots;
+    std::map<std::wstring, int> values;
+    std::map<int, Bounce> moves;
+    std::map<std::string, ComPtr<ID2D1SvgDocument>> signs;
+    std::vector<ComPtr<ID2D1Bitmap>> shapes;
+    double shapesAt = -10;
+    int page = 0, hover = 0, pressed = 0, edge = 0;
+    float scroll = 0, goal = 0, whole = 0, pulled = 0;
+    bool ar = false, dark = true, active = true, dirty = true, big = false, moving = false, leaving = false, shut = false, moved = false;
+    double openedAt = 0, leftAt = 0, savedAt = 0, tryAt = -10, sureAt = -10;
+    POINT grip{};
+    RECT held{}, normal{};
+    Pace pace;
+
+    static float Smooth(double t) { float u = (float)std::clamp(t, 0., 1.); return u * u * (3 - 2 * u); }
+
+    int Value(const Row& r) {
+        auto it = values.find(r.key);
+        return it != values.end() ? it->second : values[r.key] = Setting(r.key, r.standard);
+    }
+    void Put(const Row& r, int value, bool now = true) {
+        if (Value(r) != value) values[r.key] = value, dirty = true, tryAt = Now();
+        else if (!now) return;
+        // while a knob is pulled not every step of it is written down
+        if (!now && Now() - savedAt < .09) return;
+        savedAt = Now();
+        SaveSetting(r.key, value);
+        Theme();
+    }
+
+    void Theme() {
+        ar = UseArabic();
+        DWORD light = 0, size = sizeof light;
+        int want = Setting(L"theme", 0);
+        if (!want) RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+        dark = want ? want == 2 : !light;
+        float clear = std::clamp(Setting(L"clear", 30), 0, 100) / 100.f;
+        c = dark ? Colors{0x17171B, 0xFFFFFF, 0xA9A9B2, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, .97f - .55f * clear, .065f, .09f, .17f} : Colors{0xF2F2F6, 0x1B1B1F, 0x6A6A73, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF, .95f - .55f * clear, .62f, .08f, .13f};
+    }
+
+    // Everything is measured from the left end and mirrored for Arabic
+    float X(float x, float w) const { return ar ? W - x - w : x; }
+
+    Drop Piece(float x, float y, float w, float h, float round, UINT32 rgb, float alpha) const {
+        return {0, 0, 0, 0, 0, 0, round, .75f, {(rgb >> 16 & 255) / 255.f, (rgb >> 8 & 255) / 255.f, (rgb & 255) / 255.f, alpha}, M + x + w / 2 - gw / scale / 2, M + y + h / 2 - gh / scale / 2, w / 2, h / 2};
+    }
+
+    bool Step(int id, float to, float dt, float stiff = 420, float damp = 32) {
+        auto [it, fresh] = moves.try_emplace(id);
+        if (fresh) it->second.x = to;
+        // a slow computer shows fewer pictures of a movement, not a slower one
+        bool more = false;
+        for (float left = dt; left > 0; left -= .016f) more = it->second.Step(to, std::min(left, .016f), stiff, damp);
+        return more;
+    }
+    float At(int id, float to) {
+        auto [it, fresh] = moves.try_emplace(id);
+        if (fresh) it->second.x = to;
+        target[id] = to;
+        return it->second.x;
+    }
+    std::map<int, float> target;
+
+    bool Over(int id) const { return hover == id && (!pressed || pressed == id); }
+
+    void Hot(int id, float x, float y, float w, float h) { spots.push_back({id, x, y, w, h}); }
+
+    void Text(Easel& e, const std::wstring& text, float x, float y, float w, float h, float size, UINT32 rgb, bool bold, int align = 0, float alpha = 1) {
+        e.Text(text, {x, y, x + w, y + h}, size, rgb, bold, align, ar, alpha);
+    }
+
+    void Sign(Easel& e, const std::string& inside, float x, float y, float s) {
+        auto& doc = signs[(&e == &below ? "b" : "a") + inside];
+        if (!doc) {
+            std::string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>" + inside + "</svg>";
+            ComPtr<IStream> stream;
+            stream.Attach(SHCreateMemStream((const BYTE*)svg.data(), (UINT)svg.size()));
+            if (!stream || FAILED(e.dc->CreateSvgDocument(stream.Get(), {24, 24}, &doc))) return;
+        }
+        D2D1_MATRIX_3X2_F before;
+        e.dc->GetTransform(&before);
+        e.dc->SetTransform(D2D1::Matrix3x2F::Translation(-12, -12) * D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(x, y) * before);
+        e.dc->DrawSvgDocument(doc.Get());
+        e.dc->SetTransform(before);
+    }
+
+    // The pointers as Windows has them now
+    void LoadShapes() {
+        if (!shapes.empty() && Now() - shapesAt < .4) return;
+        shapesAt = Now();
+        std::vector<ComPtr<ID2D1Bitmap>> next;
+        for (int id : {32512, 32649, 32513, 32515, 32646, 32514}) {
+            constexpr int n = 96;
+            BITMAPINFO bi{};
+            bi.bmiHeader = {sizeof(BITMAPINFOHEADER), n, -n, 1, 32, BI_RGB};
+            HDC dc = CreateCompatibleDC(nullptr);
+            DWORD* px = nullptr;
+            HBITMAP map = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, nullptr, 0);
+            HGDIOBJ was = SelectObject(dc, map);
+            ICONINFO info{};
+            BITMAP b{};
+            HCURSOR cursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
+            bool any = false;
+            if (GetIconInfo(cursor, &info)) {
+                GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof b, &b);
+                if (info.hbmColor) DrawIconEx(dc, std::max<int>(0, (n - b.bmWidth) / 2), std::max<int>(0, (n - b.bmHeight) / 2), cursor, 0, 0, 0, nullptr, DI_NORMAL), any = true;
+                if (info.hbmColor) DeleteObject(info.hbmColor);
+                DeleteObject(info.hbmMask);
+            }
+            GdiFlush();
+            bool some = false;
+            for (int i = 0; any && i < n * n; i++) some |= px[i] >> 24;
+            ComPtr<ID2D1Bitmap> picture;
+            if (some) below.dc->CreateBitmap({n, n}, px, n * 4, D2D1::BitmapProperties({DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}), &picture);
+            next.push_back(picture);
+            SelectObject(dc, was), DeleteObject(map), DeleteDC(dc);
+        }
+        // while the blur stands in for the pointer there is none to see: then the last picture stays
+        if (shapes.size() != next.size()) shapes = next;
+        else for (size_t i = 0; i < next.size(); i++) if (next[i]) shapes[i] = next[i];
+    }
+
+    float Shown(float y, float h) const { return std::clamp(std::min(y - kHead + 6, H - 8 - y - h) / 10, 0.f, 1.f); }
+
+    void Side() {
+        float h = H - 2 * kIn, x = X(kIn, kSide);
+        high.push_back(Piece(x, kIn, kSide, h, 18, dark ? 0x2A2A31 : 0xFFFFFF, dark ? .42f : .46f));
+        // the three buttons
+        static constexpr UINT32 kLights[] = {0xFF5F57, 0xFEBC2E, 0x28C840};
+        bool near_ = hover >= kShut && hover <= kZoom;
+        for (int i = 0; i < 3; i++) {
+            float cx = X(kIn + 20 + i * 22.f, 0), cy = kIn + 20, r = 6.5f - (pressed == i + 1 ? .8f : 0);
+            UINT32 rgb = active || near_ ? kLights[i] : dark ? 0x56565E : 0xC6C6CC;
+            above.dc->FillEllipse({{cx, cy}, r, r}, above.Ink(rgb));
+            above.dc->DrawEllipse({{cx, cy}, r - .25f, r - .25f}, above.Ink(0, .16f), .5f);
+            above.dc->FillEllipse({{cx, cy - r * .42f}, r * .62f, r * .36f}, above.Ink(0xFFFFFF, .30f));
+            if (near_) Sign(above, Line(i == 0 ? "M7 7 L17 17 M17 7 L7 17" : i == 1 ? "M6 12 L18 12" : big ? "M5 13 L11 13 L11 19 M19 11 L13 11 L13 5" : "M7 12 L7 17 L12 17 M17 12 L17 7 L12 7", "#3A2A10", 3), cx, cy, .42f);
+            Hot(kShut + i, cx - 11, cy - 11, 22, 22);
+        }
+        auto& all = Pages();
+        float top = kIn + 58, row = 36, at = At(1, (float)page);
+        above.Box(x + 8, top + at * row, x + kSide - 8, top + at * row + row - 2, 9, active ? 0x0A84FF : dark ? 0x55555E : 0xB9B9C2);
+        for (int i = 0; i < (int)all.size(); i++) {
+            float y = top + i * row, sign = X(kIn + 18, 22), on = std::clamp(1 - fabsf(at - i), 0.f, 1.f);
+            if (Over(kPage + i) && on < .5f) above.dc->FillRoundedRectangle({{x + 8, y, x + kSide - 8, y + row - 2}, 9, 9}, above.Ink(c.text, .07f));
+            above.Box(sign, y + 6, sign + 22, y + 28, 6, all[i].color);
+            Sign(above, Line(all[i].sign, EDGE, 1.9f), sign + 11, y + 17, .68f);
+            Text(above, ar ? all[i].ar : all[i].en, X(kIn + 50, kSide - 62), y, kSide - 62, row - 2, 13, on > .5f && active ? 0xFFFFFF : c.text, on > .5f);
+            Hot(kPage + i, x + 8, y, kSide - 16, row - 2);
+        }
+        Text(above, L"Frost Pointer " FP_VERSION, x + 18, H - kIn - 32, kSide - 36, 20, 11, c.soft, false);
+    }
+
+    void Toggle(int id, bool on, float x, float y, float faint, bool usable) {
+        float w = 48, h = 24, t = At(id, on ? 1.f : 0.f), press = At(id + 5000, pressed == id ? 1.f : 0.f), z = Shown(y, h), u = std::clamp(t, 0.f, 1.f);
+        below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(c.track, c.trackAlpha * faint));
+        if (u > 0) below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(0x34C759, u * faint));
+        float kw = 27 + 9 * press, kh = 19 + 8 * press, side = ar ? 1 - t : t, kx = x + 2.5f + (w - 5 - 27) * side - 4.5f * press;
+        if (z > .05f) high.push_back(Piece(kx + kw / 2 - kw * z / 2, y + h / 2 - kh * z / 2, kw * z, kh * z, kh * z / 2, c.knob, press > .02f ? .97f - 1.6f * press : usable ? .97f : .55f));
+        if (usable) Hot(id, x - 6, y - 8, w + 12, h + 16);
+    }
+
+    void Slider(int id, const Row& r, float x, float y, float w, float faint, bool usable) {
+        float t = (float)(Value(r) - r.lo) / (r.hi - r.lo), press = At(id + 5000, pressed == id ? 1.f : 0.f), z = Shown(y - 10, 20);
+        t = std::clamp(At(id, t), 0.f, 1.f);
+        float at = ar ? x + w - t * w : x + t * w;
+        below.dc->FillRoundedRectangle({{x - 8, y - 2.5f, x + w + 8, y + 2.5f}, 2.5f, 2.5f}, below.Ink(c.track, c.trackAlpha * faint));
+        below.dc->FillRoundedRectangle({{ar ? at : x - 8, y - 2.5f, ar ? x + w + 8 : at, y + 2.5f}, 2.5f, 2.5f}, below.Ink(0x0A84FF, faint));
+        // where it was made for
+        float mark = (float)(r.standard - r.lo) / (r.hi - r.lo) * w;
+        mark = ar ? x + w - mark : x + mark;
+        below.dc->FillEllipse({{mark, y + 11}, 1.6f, 1.6f}, below.Ink(c.soft, .8f * faint));
+        float kw = (25 + 9 * press) * z, kh = (18 + 8 * press) * z;
+        if (z > .05f) high.push_back(Piece(at - kw / 2, y - kh / 2, kw, kh, kh / 2, c.knob, press > .02f ? .97f - 1.7f * press : usable ? .97f : .55f));
+        if (usable) Hot(id, x - 14, y - 16, w + 28, 32);
+    }
+
+    void Pick(int id, const Row& r, float x, float y, float w, float h, float faint) {
+        int n = (int)r.choices.size(), now = 0;
+        for (int i = 0; i < n; i++) if (r.choices[i].value == Value(r)) now = i;
+        float one = w / n, at = At(id, (float)now), z = Shown(y, h), press = At(id + 5000, pressed / 20 == id ? 1.f : 0.f);
+        below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(c.track, c.trackAlpha * .8f * faint));
+        float px = x + (ar ? n - 1 - at : at) * one;
+        if (z > .05f) high.push_back(Piece(px + 2 - 3 * press, y + 2 - 3 * press, one - 4 + 6 * press, (h - 4 + 6 * press) * z, (h - 4 + 6 * press) * z / 2, dark ? 0x74747E : 0xFFFFFF, dark ? .72f - 1.1f * press : .92f - 1.5f * press));
+        for (int i = 0; i < n; i++) {
+            float ix = x + (ar ? n - 1 - i : i) * one;
+            Text(above, ar ? r.choices[i].ar : r.choices[i].en, ix, y, one, h, 12, c.text, i == now, 1, z * faint);
+            Hot(id * 20 + i, ix, y, one, h);
+        }
+    }
+
+    static float HighOf(const Row& r) {
+        switch (r.kind) {
+            case kShapes: return 104;
+            case kTry: return 132;
+            case kList: return 40.f * r.choices.size();
+            case kTool: return 42.f * (aCount - 2);
+        }
+        return r.arMore ? 58 : 46;
+    }
+
+    void Separator(float x, float y, float w) { below.dc->FillRectangle({x + 14, y - .5f, x + w - 14, y + .5f}, below.Ink(c.line, c.lineAlpha)); }
+
+    // The motion blur, as it looks with these settings: the pointer goes along an eight, and its copies lie along the way behind it
+    void Try(float x, float y, float w, float h, const Page& p) {
+        LoadShapes();
+        below.dc->FillRoundedRectangle({{x + 12, y + 10, x + w - 12, y + h - 12}, 10, 10}, below.Ink(0, dark ? .28f : .05f));
+        ComPtr<ID2D1Bitmap> arrow = shapes.empty() ? nullptr : shapes[0];
+        if (!arrow) return;
+        bool on = Value(p.groups[0].rows[0]);
+        float span = Value(p.groups[1].rows[0]) / 1000.f, strength = Value(p.groups[1].rows[1]) / 100.f, mx = x + w / 2, my = y + h / 2 - 1, rx = w / 2 - 70, ry = h / 2 - 34;
+        double now = Trying() ? Now() : 0.35;
+        auto place = [&](double t) { double a = t * 5.2; return D2D1::Point2F(mx + rx * (float)sin(a), my + ry * (float)sin(2 * a)); };
+        int n = on ? std::clamp((int)(span * 900), 10, 90) : 1;
+        float dense = 1 + span * 26 * strength, sum = 0;
+        for (int i = 0; i < n; i++) { float u = 1 - (float)i / n; sum += u * u * (3 - 2 * u); }
+        below.dc->PushAxisAlignedClip({x + 12, y + 10, x + w - 12, y + h - 12}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        for (int i = n - 1; i >= 0; i--) {
+            auto at = place(now - span * i / n);
+            float u = 1 - (float)i / n, a = on ? std::min(1.f, u * u * (3 - 2 * u) / sum * dense * 2.2f) : 1;
+            below.dc->DrawBitmap(arrow.Get(), D2D1::RectF(at.x - 48 / scale, at.y - 48 / scale, at.x + 48 / scale, at.y + 48 / scale), a, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+        below.dc->PopAxisAlignedClip();
+        Hot(kOption + 90, x + 12, y + 10, w - 24, h - 22);
+    }
+    bool Trying() const { return page == 1 && (hover == kOption + 90 || Now() - tryAt < 4 || (pressed >= kOption && !moving)); }
+
+    void Main() {
+        auto& p = Pages()[page];
+        float l = kIn + kSide + kPad, w = std::min(W - l - kPad, 640.f), y = kHead + 4 - scroll;
+        l += (W - l - kPad - w) / 2;
+        float x = X(l, w);
+        below.dc->PushAxisAlignedClip({0, kHead, W, H - 1}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        above.dc->PushAxisAlignedClip({0, kHead, W, H - 1}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        int id = kOption;
+        size_t held_ = spots.size();
+        for (auto& g : p.groups) {
+            Text(below, ar ? g.ar : g.en, x + 14, y, w - 28, 26, 12, c.soft, true);
+            y += 28;
+            float high_ = 0;
+            for (auto& r : g.rows) high_ += HighOf(r);
+            below.dc->FillRoundedRectangle({{x, y, x + w, y + high_}, 14, 14}, below.Ink(c.card, c.cardAlpha));
+            below.dc->DrawRoundedRectangle({{x + .5f, y + .5f, x + w - .5f, y + high_ - .5f}, 13.5f, 13.5f}, below.Ink(c.line, c.lineAlpha * .7f), 1);
+            for (size_t i = 0; i < g.rows.size(); i++, id++) {
+                auto& r = g.rows[i];
+                float h = HighOf(r), mid = y + h / 2;
+                if (i) Separator(x, y, w);
+                bool usable = true;
+                if (r.needs) for (auto& o : p.groups) for (auto& q : o.rows) if (!wcscmp(q.key, r.needs)) usable = Value(q);
+                float faint = usable ? 1 : .4f;
+                // what it is, at the start of the row; what it is set to, at its end
+                float names = r.kind == kSlider || r.kind == kPick ? w * .36f : w - 110, tx = ar ? x + w - 16 - names : x + 16;
+                if (r.arMore) {
+                    Text(below, ar ? r.ar : r.en, tx, y + 9, names, 20, 13, c.text, false, 0, faint);
+                    Text(below, ar ? r.arMore : r.enMore, tx, y + 29, names, 18, 11, c.soft, false, 0, faint);
+                } else if (*r.en) Text(below, ar ? r.ar : r.en, tx, y, names, h, 13, c.text, false, 0, faint);
+                auto end = [&](float wide) { return ar ? x + 16 : x + w - 16 - wide; };
+                switch (r.kind) {
+                    case kToggle: Toggle(id, Value(r), end(48), mid - 12, faint, usable); break;
+                    case kStart: Toggle(id, starts, end(48), mid - 12, 1, true); break;
+                    case kPick: Pick(id, r, end(w * .52f), mid - 14, w * .52f, 28, faint); break;
+                    case kSlider: {
+                        float room = w * .58f - 20, bar = room - 74, bx = ar ? x + 16 + 62 : x + w - 16 - 62 - bar;
+                        Slider(id, r, bx, mid, bar, faint, usable);
+                        below.Text((ar ? L"\x200E" : L"") + std::to_wstring(Value(r)) + r.unit, {ar ? x + 10 : x + w - 64, y, ar ? x + 64 : x + w - 10, y + h}, 12, c.soft, false, 1, false, faint);
+                        break;
+                    }
+                    case kList:
+                        for (int k = 0; k < (int)r.choices.size(); k++) {
+                            float ry = y + k * 40, on = At(id * 20 + k + 9000, Value(r) == r.choices[k].value ? 1.f : 0.f);
+                            if (k) Separator(x, ry, w);
+                            if (Over(id * 20 + k)) below.dc->FillRoundedRectangle({{x + 4, ry + 3, x + w - 4, ry + 37}, 10, 10}, below.Ink(c.text, .05f));
+                            Text(below, ar ? r.choices[k].ar : r.choices[k].en, ar ? x + 60 : x + 16, ry, w - 76, 40, 13, c.text, false);
+                            if (on > .03f) {
+                                float cx = ar ? x + 27 : x + w - 27;
+                                below.dc->FillEllipse({{cx, ry + 20}, 9 * on, 9 * on}, below.Ink(0x0A84FF));
+                                if (on > .5f) Sign(below, Line("M6.5 12.5 L10.5 16.5 L17.5 8", EDGE, 2.8f), cx, ry + 20, .5f * on);
+                            }
+                            Hot(id * 20 + k, x, ry, w, 40);
+                        }
+                        break;
+                    case kTool: {
+                        int n = 0;
+                        for (int a = 0; a < aCount; a++) {
+                            if (a == aClose || a == aArea) continue;  // one button has to stay
+                            float ry = y + n * 42, sx = ar ? x + w - 28 : x + 28;
+                            if (n++) Separator(x, ry, w);
+                            Sign(below, Glyph(a, false, dark ? EDGE : "#1B1B1F"), sx, ry + 21, .8f);
+                            Text(below, Say().action[a], ar ? x + 80 : x + 50, ry, w - 130, 42, 13, c.text, false);
+                            Toggle(id * 20 + a, !(Value(r) >> a & 1), end(48), ry + 9, 1, true);
+                        }
+                        break;
+                    }
+                    case kButton: {
+                        bool red = !wcscmp(r.key, L"quit"), sure = !wcscmp(r.key, L"reset") && Now() - sureAt < 4;
+                        float bw = 92, bx = end(bw), press = At(id + 5000, pressed == id ? 1.f : 0.f), over = At(id + 7000, Over(id) ? 1.f : 0.f), z = Shown(mid - 14, 28);
+                        if (z > .05f) high.push_back(Piece(bx - 2 * press, mid - 14 * z - press, bw + 4 * press, 28 * z + 2 * press, 14 * z + press, red || sure ? 0xFF453A : dark ? 0x74747E : 0xFFFFFF, (dark ? .45f : .72f) + .25f * over - .5f * press));
+                        Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
+                        Hot(id, bx, mid - 14, bw, 28);
+                        break;
+                    }
+                    case kShapes:
+                        LoadShapes();
+                        below.dc->FillRoundedRectangle({{x + 12, y + 12, x + w - 12, y + h - 10}, 10, 10}, below.Ink(0, dark ? .28f : .05f));
+                        for (size_t k = 0; k < shapes.size(); k++) {
+                            float cx = x + w / 2 + (k - 2.5f) * std::min(88.f, (w - 60) / 6);
+                            if (shapes[k]) below.dc->DrawBitmap(shapes[k].Get(), D2D1::RectF(cx - 48 / scale, mid + 1 - 48 / scale, cx + 48 / scale, mid + 1 + 48 / scale), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                        }
+                        break;
+                    case kTry: Try(x, y, w, h, p); break;
+                }
+                y += h;
+            }
+            y += 14;
+        }
+        above.dc->PopAxisAlignedClip();
+        below.dc->PopAxisAlignedClip();
+        // below the head nothing can be clicked
+        for (size_t i = held_; i < spots.size(); i++) {
+            float cut = kHead - spots[i].y;
+            if (cut > 0) spots[i].y += cut, spots[i].h -= cut;
+        }
+        whole = y + scroll - H + 10;
+        Text(below, ar ? p.ar : p.en, x + 2, 14, w - 4, 40, 20, c.text, true);
+        if (scroll > 1) below.dc->FillRectangle({x, kHead - .5f, x + w, kHead + .5f}, below.Ink(c.line, c.lineAlpha * std::min(1.f, scroll / 12)));
+        if (whole > 1) {
+            float room = H - kHead - 24, len = std::max(30.f, room * (H - kHead) / (H - kHead + whole)), at = kHead + 6 + (room - len) * std::clamp(scroll / whole, 0.f, 1.f), bx = ar ? 7.f : W - 12;
+            below.dc->FillRoundedRectangle({{bx, at, bx + 5, at + len}, 2.5f, 2.5f}, below.Ink(c.text, .22f));
+        }
+    }
+
+    bool Canvas() {
+        int w = ((int)ceilf((W + 2 * M) * scale) + 63) / 64 * 64, h = ((int)ceilf((H + 2 * M) * scale) + 63) / 64 * 64;
+        if (section && w == gw && h == gh) return true;
+        if (!memory) memory = CreateCompatibleDC(nullptr);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        BYTE* fresh = nullptr;
+        HBITMAP next = CreateDIBSection(memory, &bi, DIB_RGB_COLORS, (void**)&fresh, nullptr, 0);
+        if (!next) return false;
+        HGDIOBJ was = SelectObject(memory, next);
+        if (section) DeleteObject(section); else old = was;
+        section = next, bits = fresh, gw = w, gh = h;
+        size_t n = (size_t)w * h * 4;
+        for (auto* v : {&behind, &inkBelow, &inkAbove, &first, &seen, &second}) v->assign(n, 0);
+        signs.clear(), shapes.clear();
+        return true;
+    }
+
+    POINT Corner() const {
+        RECT r;
+        GetWindowRect(window, &r);
+        return {r.left - (int)lroundf(M * scale), r.top - (int)lroundf(M * scale)};
+    }
+
+    bool Draw(bool shapesToo) {
+        if (!Canvas()) return false;
+        if (shapesToo) {
+            double began = Now();
+            low.clear(), high.clear(), spots.clear();
+            if (!below.Begin(gw, gh) || !above.Begin(gw, gh)) return false;
+            auto home = D2D1::Matrix3x2F::Translation(M, M) * D2D1::Matrix3x2F::Scale(scale, scale);
+            for (auto* e : {&below, &above}) e->dc->Clear(D2D1::ColorF(0, 0, 0, 0)), e->dc->SetTransform(home);
+            low.push_back(Piece(0, 0, W, H, 26, c.body, c.bodyAlpha));
+            Main();
+            Side();
+            if (high.size() > 40) high.resize(40);
+            bool a = below.End(inkBelow.data()), b = above.End(inkAbove.data());
+            inked = Now() - began;
+            if (!a || !b) { signs.clear(), shapes.clear(); return false; }
+        }
+        if (!body.Ready(gw, gh) || !lens.Ready(gw, gh)) return false;
+        size_t n = (size_t)gw * gh * 4;
+        body.Behind(behind.data());
+        if (!body.Draw(low, inkBelow.data(), scale, 3, 0, 0, 1, first.data())) return false;
+        // what the upper layer sees: the lower one, on the screen behind it
+        for (size_t i = 0; i < n; i += 4) {
+            unsigned keep = 255 - first[i + 3];
+            for (int k = 0; k < 3; k++) seen[i + k] = (BYTE)std::min(255u, first[i + k] + behind[i + k] * keep / 255);
+            seen[i + 3] = 255;
+        }
+        lens.Behind(seen.data());
+        if (!lens.Draw(high, inkAbove.data(), scale, 2.2f, 0, 0, 1, second.data())) return false;
+        for (size_t i = 0; i < n; i++) {
+            unsigned keep = 255 - second[i | 3];
+            bits[i] = (BYTE)std::min(255u, second[i] + first[i] * keep / 255);
+        }
+        return true;
+    }
+
+    bool Present(float there) {
+        POINT to = Corner(), from{};
+        to.y += (int)(12 * (1 - there) * scale);
+        SIZE s{gw, gh};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, (BYTE)(255 * there), AC_SRC_ALPHA};
+        return UpdateLayeredWindow(glass, nullptr, &to, &s, memory, &from, 0, &blend, ULW_ALPHA);
+    }
+
+    void Size_() {
+        RECT r;
+        GetWindowRect(window, &r);
+        W = (r.right - r.left) / scale, H = (r.bottom - r.top) / scale;
+        dirty = true;
+    }
+
+    // True while something moves
+    bool Live() {
+        if (IsIconic(window)) { watch.Rest(); return false; }
+        double now = Now();
+        static thread_local double last = now;
+        float dt = (float)std::clamp(now - last, .001, .1);
+        last = now;
+        bool more = false;
+        for (auto& [id, to] : target) more |= Step(id, to, dt, id == 1 ? 380.f : id >= 5000 && id < 7000 ? 520.f : 420.f, id == 1 ? 30.f : 34.f);
+        goal = std::clamp(goal, 0.f, std::max(0.f, whole));
+        if (fabsf(goal - scroll) > .3f) scroll += (goal - scroll) * std::min(1.f, dt * 18), more = true;
+        else if (scroll != goal) scroll = goal, more = true;
+        if (sureAt > 0 && now - sureAt > 4) sureAt = -10, more = true;
+        if (Trying()) more = true;
+        if (page == 0 && now - shapesAt > .5 && now - tryAt < 2) more = true;
+        float there = leaving ? 1 - Smooth((now - leftAt) / .13) : Smooth((now - openedAt) / .2);
+        bool fades = there < 1;
+        POINT corner = Corner();
+        if (Canvas()) watch.Ask(corner, gw, true, gh);
+        bool fresh = watch.Take(got) && got.size() == behind.size();
+        if (fresh) behind.swap(got);
+        bool draw = dirty || more;
+        if (!draw && !fresh && !fades && there == was) return false;
+        if (draw || fresh || behind.empty()) {
+            dirty = false;
+            target.clear();
+            if (!Draw(draw)) { dirty = true; return true; }
+            drawn = Now() - now;
+            // a knob that has only now come to its place begins to move with the next picture
+            for (auto& [id, to] : target) if (fabsf(moves[id].x - to) > .002f) more = true;
+        }
+        Present(there);
+        was = there;
+        if (!IsWindowVisible(glass) && !leaving) ShowWindow(glass, SW_SHOWNOACTIVATE);
+        if (leaving && there <= 0) { Gone(); return false; }
+        return more || fades || fresh;
+    }
+    float was = -1;
+    bool starts = false;
+    std::atomic<bool> calm = false;  // nothing moves
+    std::atomic<unsigned> turns = 0;
+    double drawn = 0, inked = 0;  // how long the last picture took, and the drawing on it
+
+    void Gone() {
+        leaving = false, was = -1;
+        ShowWindow(glass, SW_HIDE);
+        if (shut) DestroyWindow(window);
+        else ShowWindow(window, SW_MINIMIZE);
+    }
+    void Leave(bool forever) {
+        if (leaving) return;
+        leaving = true, shut = forever, leftAt = Now();
+    }
+
+    void Zoom() {
+        RECT r;
+        GetWindowRect(window, &r);
+        if (big) r = normal;
+        else {
+            normal = r;
+            MONITORINFO mi{sizeof mi};
+            GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi);
+            r = mi.rcWork;
+            InflateRect(&r, -(int)(8 * scale), -(int)(8 * scale));
+        }
+        big = !big;
+        SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Size_();
+    }
+
+    int Find(POINT p) const {
+        float x = p.x / scale, y = p.y / scale;
+        for (size_t i = spots.size(); i--;) if (auto& s = spots[i]; x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h) return s.id;
+        return 0;
+    }
+    int EdgeAt(POINT p) const {  // 1 left, 2 top, 4 right, 8 bottom
+        int w = (int)(W * scale), h = (int)(H * scale), g = (int)(5 * scale);
+        int e = (p.x < g ? 1 : p.x >= w - g ? 4 : 0) | (p.y < g ? 2 : p.y >= h - g ? 8 : 0), far_ = (int)(16 * scale);
+        if (e & 5) e |= p.y < far_ ? 2 : p.y >= h - far_ ? 8 : 0;
+        if (e & 10) e |= p.x < far_ ? 1 : p.x >= w - far_ ? 4 : 0;
+        return e;
+    }
+
+    const Row* RowOf(int id) const {
+        for (auto& g : Pages()[page].groups) for (auto& r : g.rows) if (id-- == kOption) return &r;
+        return nullptr;
+    }
+
+    void Turn(int to) {
+        if (to < 0 || to >= (int)Pages().size() || to == page) return;
+        page = to, scroll = goal = 0, tryAt = Now(), dirty = true;
+        for (auto it = moves.begin(); it != moves.end();) it = it->first >= kOption ? moves.erase(it) : std::next(it);
+        target.clear();
+    }
+
+    void Pull(POINT p) {  // the knob of a bar
+        auto* r = RowOf(pressed);
+        for (auto& s : spots) if (s.id == pressed) {
+            float t = std::clamp((p.x / scale - s.x - 14) / (s.w - 28), 0.f, 1.f);
+            if (ar) t = 1 - t;
+            int v = r->lo + (int)lroundf(t * (r->hi - r->lo) / r->step) * r->step;
+            // it catches where it was made for
+            if (abs(v - r->standard) * 60 < r->hi - r->lo) v = r->standard;
+            Put(*r, std::min(v, r->hi), false);
+            return;
+        }
+    }
+
+    void Use(int id) {
+        if (id == kShut) { Leave(true); return; }
+        if (id == kDown) { Leave(false); return; }
+        if (id == kZoom) { Zoom(); return; }
+        if (id >= kPage && id < kOption) { Turn(id - kPage); return; }
+        bool many = id >= kOption * 20;
+        auto* r = RowOf(many ? id / 20 : id);
+        if (!r) return;
+        int k = id % 20;
+        switch (r->kind) {
+            case kToggle: Put(*r, !Value(*r)); break;
+            case kStart: StartWithWindows(!starts), starts = StartsWithWindows(); break;
+            case kPick: case kList: Put(*r, r->choices[k].value); break;
+            case kTool: Put(*r, Value(*r) ^ 1 << k); break;
+            case kButton:
+                if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
+                else if (!wcscmp(r->key, L"quit")) Quit();
+                else if (Now() - sureAt > 4) sureAt = Now();  // asks once more
+                else {
+                    sureAt = -10;
+                    for (auto& p : Pages()) for (auto& g : p.groups) for (auto& o : g.rows)
+                        if (o.kind != kStart && o.kind != kButton && o.kind != kTry && o.kind != kShapes) WritePrivateProfileStringW(L"frost", o.key, nullptr, SettingsFile().c_str());
+                    values.clear();
+                    LoadSettings(), Theme();
+                    g_reload = g_wishes = g_screenChanged = true;
+                    SetEvent(g_wake);
+                }
+                break;
+        }
+        dirty = true;
+    }
+
+    LRESULT Handle(UINT message, WPARAM wp, LPARAM lp) {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        switch (message) {
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+                SetCapture(window);
+                GetWindowRect(window, &held);
+                GetCursorPos(&grip);
+                edge = EdgeAt(p), pressed = edge ? 0 : Find(p), moving = !edge && !pressed;
+                if (moving && message == WM_LBUTTONDBLCLK && p.y < kHead * scale) { moving = false; ReleaseCapture(); Zoom(); return 0; }
+                if (auto* r = pressed >= kOption && pressed < kOption * 20 ? RowOf(pressed) : nullptr; r && r->kind == kSlider) Pull(p);
+                dirty = true;
+                return 0;
+            }
+            case WM_MOUSEMOVE: {
+                TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, window, 0};
+                TrackMouseEvent(&t);
+                POINT now;
+                GetCursorPos(&now);
+                int dx = now.x - grip.x, dy = now.y - grip.y;
+                if (moving) {
+                    if (big && hypot(dx, dy) < 6) return 0;
+                    if (big) {  // pulled off: small again, below the mouse
+                        float part = (float)(grip.x - held.left) / (held.right - held.left);
+                        int w = normal.right - normal.left, h = normal.bottom - normal.top;
+                        held = {grip.x - (int)(w * part), held.top, 0, 0}, held.right = held.left + w, held.bottom = held.top + h;
+                        big = false;
+                        SetWindowPos(window, nullptr, held.left + dx, held.top + dy, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                        Size_();
+                        return 0;
+                    }
+                    Shift(held.left + dx, held.top + dy);
+                    return 0;
+                }
+                if (edge) {
+                    RECT r = held;
+                    int w = (int)(660 * scale), h = (int)(400 * scale);
+                    if (edge & 1) r.left = std::min(held.left + (LONG)dx, r.right - w);
+                    if (edge & 4) r.right = std::max(held.right + (LONG)dx, r.left + w);
+                    if (edge & 2) r.top = std::min(held.top + (LONG)dy, r.bottom - h);
+                    if (edge & 8) r.bottom = std::max(held.bottom + (LONG)dy, r.top + h);
+                    big = false;
+                    SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    Size_();
+                    return 0;
+                }
+                if (auto* r = pressed >= kOption && pressed < kOption * 20 ? RowOf(pressed) : nullptr; r && r->kind == kSlider) { Pull(p); return 0; }
+                int over = EdgeAt(p) ? 0 : Find(p);
+                if (over != hover) hover = over, dirty = true;
+                return 0;
+            }
+            case WM_MOUSELEAVE: if (hover) hover = 0, dirty = true; return 0;
+            case WM_LBUTTONUP: {
+                int id = pressed;
+                auto* r = id >= kOption && id < kOption * 20 ? RowOf(id) : nullptr;
+                if (r && r->kind == kSlider) Put(*r, Value(*r));
+                pressed = 0, moving = false, edge = 0, dirty = true;
+                ReleaseCapture();
+                if (id && !(r && r->kind == kSlider) && Find(p) == id) Use(id);
+                return 0;
+            }
+            case WM_CAPTURECHANGED: if (pressed || moving || edge) pressed = 0, moving = false, edge = 0, dirty = true; return 0;
+            case WM_MOUSEWHEEL: goal = std::clamp(goal - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * 90, 0.f, std::max(0.f, whole)), dirty = true; return 0;
+            case WM_SETCURSOR: {
+                if (LOWORD(lp) != HTCLIENT) break;
+                GetCursorPos(&p), ScreenToClient(window, &p);
+                int e = edge ? edge : EdgeAt(p);
+                SetCursor(LoadCursorW(nullptr, e == 3 || e == 12 ? IDC_SIZENWSE : e == 6 || e == 9 ? IDC_SIZENESW : e & 5 ? IDC_SIZEWE : e ? IDC_SIZENS : !e && Find(p) && Find(p) != kOption + 90 ? IDC_HAND : IDC_ARROW));
+                return TRUE;
+            }
+            case WM_KEYDOWN:
+                if (wp == VK_ESCAPE || (wp == 'W' && GetKeyState(VK_CONTROL) < 0)) Leave(true);
+                else if (wp == 'M' && GetKeyState(VK_CONTROL) < 0) Leave(false);
+                else if (wp == VK_UP || wp == VK_DOWN) Turn(page + (wp == VK_DOWN ? 1 : -1));
+                return 0;
+            case WM_ACTIVATE: active = LOWORD(wp) != WA_INACTIVE, dirty = true; return 0;
+            case WM_SYSCOMMAND:
+                if ((wp & 0xFFF0) == SC_MINIMIZE && !IsIconic(window)) { Leave(false); return 0; }
+                if ((wp & 0xFFF0) == SC_MAXIMIZE) { Zoom(); return 0; }
+                break;
+            case WM_SIZE: if (wp == SIZE_RESTORED && IsWindowVisible(window)) openedAt = Now(), Size_(); return 0;
+            case WM_SETTINGCHANGE: values.clear(), Theme(), dirty = true; return 0;
+            case WM_DPICHANGED: {
+                auto* r = (RECT*)lp;
+                scale = HIWORD(wp) / 96.f;
+                SetWindowPos(window, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+                GetWindowRect(window, &held), GetCursorPos(&grip);
+                Size_();
+                return 0;
+            }
+            case WM_CLOSE: if (g_quit) DestroyWindow(window); else Leave(true); return 0;
+            case WM_ERASEBKGND: return 1;
+            case WM_PAINT: {
+                PAINTSTRUCT ps;
+                HDC dc = BeginPaint(window, &ps);
+                FillRect(dc, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                EndPaint(window, &ps);
+                return 0;
+            }
+            case WM_DESTROY: g_panelGlass = nullptr, PostQuitMessage(0); return 0;
+        }
+        return DefWindowProcW(window, message, wp, lp);
+    }
+
+    // Both windows in one step
+    void Shift(int x, int y) {
+        int m = (int)lroundf(M * scale);
+        HDWP all = BeginDeferWindowPos(2);
+        constexpr UINT flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        if (all) all = DeferWindowPos(all, window, nullptr, x, y, 0, 0, flags);
+        if (all) all = DeferWindowPos(all, glass, nullptr, x - m, y - m, 0, 0, flags);
+        if (all) EndDeferWindowPos(all);
+    }
+
+    static LRESULT CALLBACK Proc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
+        auto* self = (Panel*)GetWindowLongPtrW(w, GWLP_USERDATA);
+        return self && w == self->window ? self->Handle(message, wp, lp) : DefWindowProcW(w, message, wp, lp);
+    }
+
+   public:
+    void Run() {
+        HINSTANCE me = GetModuleHandleW(nullptr);
+        WNDCLASSW k{};
+        k.style = CS_DBLCLKS;
+        k.hInstance = me;
+        k.lpszClassName = kPanelClass;
+        k.lpfnWndProc = Proc;
+        k.hIcon = g_icon;
+        RegisterClassW(&k);
+        POINT at;
+        GetCursorPos(&at);
+        MONITORINFO mi{sizeof mi};
+        HMONITOR monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mi);
+        scale = GetDpiForSystem() / 96.f;
+        int w = (int)(W * scale), h = std::min((int)(H * scale), (int)(mi.rcWork.bottom - mi.rcWork.top) - 40), x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+        window = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, kPanelClass, L"Frost Pointer", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX, x, y, w, h, nullptr, nullptr, me, nullptr);
+        if (window) glass = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kPanelClass, L"glass", WS_POPUP, x, y, 1, 1, window, nullptr, me, nullptr);
+        if (!glass) { if (window) DestroyWindow(window); g_panel = nullptr; return; }
+        SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)this);
+        // the window that is clicked is as good as invisible; the glass above it lets every click through
+        SetLayeredWindowAttributes(window, 0, 1, LWA_ALPHA);
+        SetWindowDisplayAffinity(glass, WDA_EXCLUDEFROMCAPTURE);
+        SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)g_icon), SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)g_icon);
+        g_panelGlass = glass, g_panel = window;
+        LoadSettings(), Theme();
+        starts = StartsWithWindows();
+        Size_();
+        openedAt = tryAt = Now();
+        if (Canvas()) {  // the first picture needs something to see through
+            HDC screen = GetDC(nullptr);
+            POINT c_ = Corner();
+            BitBlt(memory, 0, 0, gw, gh, screen, c_.x, c_.y, SRCCOPY);
+            ReleaseDC(nullptr, screen);
+            GdiFlush();
+            memcpy(behind.data(), bits, behind.size());
+        }
+        watch.Start();
+        ShowWindow(window, SW_SHOW);
+        ToFront(window);
+        for (MSG m; IsWindow(window);) {
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                if (m.message == WM_QUIT) goto done;
+                TranslateMessage(&m), DispatchMessageW(&m);
+            }
+            bool live = Live();
+            calm = !live, turns++;
+            if (live) pace.Wait();
+            else if (IsWindow(window)) MsgWaitForMultipleObjectsEx(0, nullptr, IsIconic(window) ? INFINITE : 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    done:
+        g_panel = nullptr;
+        body.Free(), lens.Free();
+        if (section) SelectObject(memory, old), DeleteObject(section);
+        if (memory) DeleteDC(memory);
+    }
+};
+
+static void OpenPanel() {
+    static std::atomic<bool> opening;
+    if (HWND w = g_panel) {
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        ToFront(w);
+        return;
+    }
+    if (opening.exchange(true)) return;
+    Aside([] {
+        {
+            auto panel = std::make_unique<Panel>();
+            panel->Run();
+        }
+        _heapmin();
+        opening = false;
+    });
+}

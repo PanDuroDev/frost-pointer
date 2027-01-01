@@ -67,18 +67,14 @@ priv fn Smear.take(mut s: Smear, sprite: Sprite, id: i64) {
     }
 }
 
-/// Spreads `sprite` along `path` (oldest first, not empty) into `s.out`. `ease`: 0 to 1, how much blur there is by now.
-/// `id` tells one sprite from another. `span`: the time the path covers. `strength`: 0 to 1, how dense a long streak stays.
-pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f64, span: f64, strength: f64) -> Frame {
+/// Spreads `sprite` along `path` (oldest first, not empty) into `s.out`, `reach` pixels back from its end. `id` tells one
+/// sprite from another. `strength`: 0 to 1, how dense a long streak stays.
+pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], reach: f64, strength: f64) -> Frame {
     s.take(sprite, id)
     let size = sprite.size.to_f64()
-    let total: f64 = 0.0
-    for i in 1..path.len() { total += apart(path[i], path[i - 1]) }
-    let reach = streak(total, size, span) * ease
-    let ahead = reach * 0.16
+    let ahead = std.f64.min(reach * 0.16, size)
     let whole_way = reach + ahead
-    let copies = std.f64.max(1.0, (whole_way / std.f64.max(1.1, size / 24.0)).ceil()).to_u64()
-    let step = whole_way / copies.to_f64()
+    let step = std.f64.max(1.1, size / 24.0)
 
     // the way it is going
     let end = path[path.len() - 1]
@@ -98,8 +94,11 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
     let evens: f64 = 0.0
     let cores: f64 = 0.0
     let near = 1.5 + reach * 0.065
-    for i in 0..=copies {
-        let along = ahead - step * i.to_f64()  // from the front to the back
+    let along = ahead  // from the front to the back
+    let more = true
+    while more {
+        // towards the thin end they may lie further apart
+        let apart_ = step * (1.0 + (if along < 0.0 { -along / reach } else { 0.0 }))
         let x = end.x
         let y = end.y
         if along >= 0.0 {
@@ -125,13 +124,15 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
         let rest: f64 = 1.0
         if along >= 0.0 && ahead > 0.0 { rest = 1.0 - along / ahead }
         if along < 0.0 { rest = std.f64.max(0.0, 1.0 + along / reach) }
-        let even = rest * rest * (3.0 - 2.0 * rest) + 0.02
-        let core = std.f64.exp(-along * along / (near * near))  // most of it stays where the pointer is
+        let even = (rest * rest * (3.0 - 2.0 * rest) + 0.004) * apart_
+        let core = apart_ * std.f64.exp(-along * along / (near * near))  // most of it stays where the pointer is
         evens += even
         cores += core
         let qx = ((x - sprite.hot_x.to_f64()) * 4.0 + 0.5).floor().to_i64()
         let qy = ((y - sprite.hot_y.to_f64()) * 4.0 + 0.5).floor().to_i64()
         stamps.push(Stamp { even, core, x: qx >> 2, y: qy >> 2, shift: (qx & 3) + (qy & 3) * 4 })
+        along -= apart_
+        more = along > -reach && reach > 0.0
     }
 
     let m = sprite.size.to_i64() + 1

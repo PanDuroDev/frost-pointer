@@ -1,0 +1,123 @@
+/// Made-up hands on made-up mice: what has to hold for every movement, every screen and every setting. A case that fails is
+/// made as small as it gets by `blood test`.
+namespace frost
+
+priv const FROM: f64 = 600.0
+
+/// What was shown in one picture.
+@derive(Copy)
+priv struct Shot { t: f64, x: f64, y: f64, front_x: f64, front_y: f64, reach: f64, shown: bool, off: f64 }
+
+priv fn part(mut t: std.Tape, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * t.pick(1000).to_f64() / 999.0 }
+
+/// The mouse goes round a circle (`r` 0: straight to the right) with `speed` and stops after `going` seconds. The movements are
+/// read in handfuls, in whole pixels, and the pictures come as irregularly as they do on a busy computer.
+priv fn film(mut t: std.Tape, speed: f64, r: f64, going: f64, total: f64, size: f64, span: f64) -> Vec<Shot> {
+    let shots: Vec<Shot> = []
+    let samples: Vec<Sample> = []
+    let path: Vec<Sample> = []
+    let trail = Trail.new()
+    let rates: Vec<f64> = [60.0, 75.0, 144.0, 240.0]
+    let rate = rates[t.pick(4)]
+    let read = 10.0 + part(mut t, 0.0, 0.004)
+    let draw = 10.03
+    while draw < 10.0 + total {
+        while read <= draw {
+            let (x, y) = place(read, speed, r, going)
+            samples.push(Sample { x: x.round(), y: y.round(), t: read })
+            read += part(mut t, 0.0035, 0.0085)
+        }
+        let (x, y) = place(draw, speed, r, going)
+        let shown = trail.follow(samples, x.round(), y.round(), draw, size, span, FROM, mut path)
+        let end = if path.is_empty() { Sample { x, y, t: draw } } else { path[path.len() - 1] }
+        // how far the way that is drawn leaves the real one
+        let off: f64 = 0.0
+        if r > 0.0 {
+            for i in 1..path.len() {
+                if path[i].t <= draw - 0.001 {
+                    let mx = (path[i].x + path[i - 1].x) * 0.5
+                    let my = (path[i].y + path[i - 1].y) * 0.5
+                    off = std.f64.max(off, ((mx * mx + my * my).sqrt() - r).abs())
+                }
+            }
+        }
+        shots.push(Shot { t: draw, x, y, front_x: end.x, front_y: end.y, reach: if shown { trail.reach } else { 0.0 }, shown, off })
+        draw += 1.0 / rate + part(mut t, -0.001, 0.001)
+    }
+    shots
+}
+
+priv fn place(t: f64, speed: f64, r: f64, going: f64) -> (f64, f64) {
+    let way = speed * std.f64.min(t - 10.0, going)
+    if r > 0.0 { (r * std.f64.cos(way / r), r * std.f64.sin(way / r)) } else { (way, 0.0) }
+}
+
+test "one picture reaches back to the one before it, however fast" (seed: u64, mut t: std.Tape) {
+    let speed = part(mut t, 1500.0, 14000.0)
+    let shots = film(mut t, speed, 0.0, 1.0, 0.4, 27.0, part(mut t, 0.04, 0.12))
+    for i in 1..shots.len() {
+        if shots[i].t > 10.15 {
+            assert shots[i].shown
+            assert shots[i].reach + 3.0 >= shots[i].x - shots[i - 1].x
+        }
+    }
+}
+
+test "the streak does not pulse while the speed stays" (seed: u64, mut t: std.Tape) {
+    let speed = part(mut t, 400.0, 9000.0)
+    let shots = film(mut t, speed, 0.0, 1.0, 0.5, 27.0, part(mut t, 0.02, 0.12))
+    for i in 1..shots.len() {
+        if shots[i].t > 10.3 { assert (shots[i].reach - shots[i - 1].reach).abs() < 3.0 + shots[i].reach * 0.06 }
+    }
+}
+
+test "the front keeps its place before the mouse" (seed: u64, mut t: std.Tape) {
+    let speed = part(mut t, 400.0, 9000.0)
+    let shots = film(mut t, speed, 0.0, 1.0, 0.5, 27.0, part(mut t, 0.02, 0.12))
+    for i in 1..shots.len() {
+        if shots[i].t > 10.3 {
+            let now = shots[i].front_x - shots[i].x
+            let before = shots[i - 1].front_x - shots[i - 1].x
+            assert (now - before).abs() < 4.0
+        }
+    }
+}
+
+test "a round movement stays round" (seed: u64, mut t: std.Tape) {
+    let r = part(mut t, 70.0, 400.0)
+    let speed = part(mut t, 800.0, r * 22.0)
+    let shots = film(mut t, speed, r, 1.0, 0.4, 27.0, part(mut t, 0.04, 0.12))
+    for s in shots { if s.t > 10.15 { assert s.off < 2.2 } }
+}
+
+test "after stopping it only gets shorter and is gone soon" (seed: u64, mut t: std.Tape) {
+    let speed = part(mut t, 800.0, 9000.0)
+    let span = part(mut t, 0.02, 0.12)
+    let shots = film(mut t, speed, 0.0, 0.25, 0.25 + span + 0.12, 27.0, span)
+    for i in 1..shots.len() {
+        if shots[i - 1].t > 10.262 { assert shots[i].reach <= shots[i - 1].reach + 0.5 }
+        if shots[i].t > 10.25 + span + 0.07 { assert !shots[i].shown }
+        assert shots[i].reach >= 0.0 && shots[i].reach < 1.0e5
+    }
+}
+
+test "the streak is made of exactly one pointer" (seed: u64, mut t: std.Tape) {
+    // without making it denser, spreading must neither lose nor add anything
+    let sprite = still(ARROW_KIND, 27, 1.0, false)
+    let smear = Smear.new()
+    let r = part(mut t, 60.0, 400.0)
+    let path: Vec<Sample> = []
+    for i in 0..60u64 {
+        let a = i.to_f64() * 4.0 / r
+        path.push(Sample { x: 500.0 + r * std.f64.cos(a), y: 500.0 + r * std.f64.sin(a), t: i.to_f64() * 0.001 })
+    }
+    let f = smear.draw(sprite, 0, path, part(mut t, 0.0, 60.0), 0.0)
+    let had: f64 = 0.0
+    let has: f64 = 0.0
+    for i in 0..sprite.size * sprite.size { had += sprite.pixels[i * 4 + 3].to_f64() }
+    for i in 0..(f.w * f.h).to_u64() {
+        has += smear.out[i * 4 + 3].to_f64()
+        assert smear.out[i * 4] <= smear.out[i * 4 + 3]
+    }
+    assert (has - had).abs() < had * 0.04
+}

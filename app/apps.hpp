@@ -184,6 +184,7 @@ struct Target {
     LONG ExStyle() const { return GetWindowLongW(window, GWL_EXSTYLE); }
 
     bool Can(int action) const {
+        if (g_settings.ringHide >> action & 1) return false;
         if (action <= aColor) return true;
         if (action == aSites) return !app || (!small && IsBrowser(path));
         if (!app) return false;

@@ -102,8 +102,9 @@ priv fn shadow(mut pixels: Vec<u8>, n: i64, r: i64) {
 
 priv fn whole(v: f64) -> u8 { std.f64.clamp(v * 255.0 + 0.5, 0.0, 255.0).to_u8() }
 
+/// `white`: a white pointer with a black edge instead of the other way round.
 /// Paints layers so that their clicking points lie on (`hot_x`, `hot_y`). `px`: the size of the 64 x 64 square.
-pub fn compose(size: i64, hot_x: i64, hot_y: i64, px: i64, layers: [Layer], turn: f64) -> Sprite {
+pub fn compose(size: i64, hot_x: i64, hot_y: i64, px: i64, layers: [Layer], turn: f64, white: bool) -> Sprite {
     let all = Plane.new(size)
     let unit = px.to_f64() / 64.0
     for l in layers {
@@ -123,7 +124,7 @@ pub fn compose(size: i64, hot_x: i64, hot_y: i64, px: i64, layers: [Layer], turn
     }
     let pixels: Vec<u8> = []
     for i in 0..all.grey.len() {
-        let g = whole(all.grey[i])
+        let g = whole(if white { std.f64.max(0.0, all.alpha[i] - all.grey[i]) } else { all.grey[i] })
         pixels.push(g)
         pixels.push(g)
         pixels.push(g)
@@ -135,8 +136,8 @@ pub fn compose(size: i64, hot_x: i64, hot_y: i64, px: i64, layers: [Layer], turn
 }
 
 /// A pointer at rest, `scale` 1, or a pressed one, which is a little smaller.
-pub fn still(kind: i64, px: i64, scale: f64) -> Sprite {
+pub fn still(kind: i64, px: i64, scale: f64, white: bool) -> Sprite {
     let s = shape(kind)
     let unit = px.to_f64() / 64.0
-    compose(px, (s.hot_x * unit).to_i64(), (s.hot_y * unit).to_i64(), px, [Layer { kind, scale, alpha: 1.0 }], 0.0)
+    compose(px, (s.hot_x * unit).to_i64(), (s.hot_y * unit).to_i64(), px, [Layer { kind, scale, alpha: 1.0 }], 0.0, white)
 }

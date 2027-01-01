@@ -16,7 +16,7 @@
 - مواقعك، في المتصفح وعلى سطح المكتب
 - عجلة الماوس تغيّر صوت البرنامج
 
-**الإعدادات والإغلاق:** من أيقونته جنب الساعة.
+**الإعدادات:** كلك يسار على أيقونته جنب الساعة يفتح نافذة الإعدادات. كلك يمين فيه خيار الإغلاق.
 
 البرامج اللي تجيب مؤشراتها الخاصة معها تبقى على مؤشراتها.
 
@@ -24,7 +24,7 @@
 
 A black mouse pointer with a white edge for Windows 11, with motion blur, a screen that sinks in where it is pressed, and a ring menu of liquid glass. Its logic and the drawing of the pointers are written in [Blood](https://github.com/anomalyco/blood), the Windows side in C++.
 
-Ctrl + left click opens the ring: pictures of a window or an area, text and colours from the screen, a floating window, keep on top, minimise, close, mute, play, your own sites; the wheel changes the volume of the app. The icon next to the clock has the settings. Download it from [Releases](https://github.com/PanDuroDev/frost-pointer/releases/latest). Programs that bring pointers of their own keep those.
+Ctrl + left click opens the ring: pictures of a window or an area, text and colours from the screen, a floating window, keep on top, minimise, close, mute, play, your own sites; the wheel changes the volume of the app. A click on the icon next to the clock opens the settings, a right click has the way to close it. Download it from [Releases](https://github.com/PanDuroDev/frost-pointer/releases/latest). Programs that bring pointers of their own keep those.
 
 - `frost/` – drawing, motion, blur and the pointer logic, with tests. Plain Blood, no access to anything outside.
 - `app/main.blood` – the program. `host.cpp` is what it asks Windows for; every other tool has a file of its own.

@@ -41,14 +41,14 @@ struct Easel {
         else dc->FillRoundedRectangle(box, Ink(rgb));
     }
 
-    void Text(const std::wstring& text, D2D1_RECT_F in, float size, UINT32 rgb, bool bold, int align, bool rtl) {  // align 0 start, 1 middle
+    void Text(const std::wstring& text, D2D1_RECT_F in, float size, UINT32 rgb, bool bold, int align, bool rtl, float alpha = 1) {  // align 0 start, 1 middle
         ComPtr<IDWriteTextFormat> font;
         if (FAILED(write->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", &font))) return;
         font->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         font->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         font->SetTextAlignment(align ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
         if (rtl) font->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
-        dc->DrawText(text.c_str(), (UINT32)text.size(), font.Get(), in, Ink(rgb), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        dc->DrawText(text.c_str(), (UINT32)text.size(), font.Get(), in, Ink(rgb, alpha), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 };
 
