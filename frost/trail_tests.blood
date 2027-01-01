@@ -17,7 +17,8 @@ priv fn film(mut t: std.Tape, speed: f64, r: f64, going: f64, total: f64, size: 
     let samples: Vec<Sample> = []
     let path: Vec<Sample> = []
     let trail = Trail.new()
-    let rate = [60.0, 75.0, 144.0, 240.0][t.pick(4).to_u64()]
+    let rates: Vec<f64> = [60.0, 75.0, 144.0, 240.0]
+    let rate = rates[t.pick(4).to_u64()]
     let read = 10.0 + part(mut t, 0.0, 0.004)
     let draw = 10.03
     while draw < 10.0 + total {
