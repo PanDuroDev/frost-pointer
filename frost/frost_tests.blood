@@ -43,7 +43,7 @@ test "the arrow is black with a white edge" {
     let s = still(ARROW_KIND, 128, 1.0)
     assert s.size == 128
     assert alpha(s, 50, 50) == 255 && grey(s, 50, 50) == 0
-    assert alpha(s, 15, 50) == 255 && grey(s, 15, 50) > 200
+    assert alpha(s, 22, 50) == 255 && grey(s, 22, 50) > 200
     assert alpha(s, 120, 10) == 0
 }
 
