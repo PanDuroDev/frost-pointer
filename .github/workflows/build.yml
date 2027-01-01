@@ -65,6 +65,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           out/tools.exe pictures
           exit $LASTEXITCODE
+      - name: Verify offline release and restart fixtures
+        shell: powershell
+        run: ./tests/update.ps1
       - name: Smaller pictures
         if: always()
         working-directory: pictures

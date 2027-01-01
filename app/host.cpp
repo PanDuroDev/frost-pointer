@@ -15,6 +15,7 @@
 #include "mini.hpp"
 #include "ring.hpp"
 #include "menu.hpp"
+static void Inform(PCWSTR ar, PCWSTR en);
 #include "panel.hpp"
 #include "tray.hpp"
 
@@ -189,7 +190,15 @@ extern "C" {
 int32_t fp_guard() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     LoadSettings();
-    if (wcsstr(GetCommandLineW(), L"--run")) return 0;
+    int count = 0;
+    auto args = CommandLineToArgvW(GetCommandLineW(), &count);
+    bool child = count >= 2 && !wcscmp(args[1], L"--run");
+    bool updated = count == 3 && !wcscmp(args[1], L"--updated");
+    DWORD helper = updated ? wcstoul(args[2], nullptr, 10) : 0;
+    if (child) Updates::Init(count >= 3 ? wcstoul(args[2], nullptr, 10) : 0,
+                             count == 4 ? wcstoul(args[3], nullptr, 10) : 0, count == 4);
+    LocalFree(args);
+    if (child) return 0;
     CreateMutexW(nullptr, FALSE, L"Local\\FrostPointer");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         Inform(L"البرنامج شغال. إعداداته وإغلاقه من أيقونته جنب الساعة.", L"Frost Pointer is already running. Its icon next to the clock has the settings and closes it.");
@@ -200,7 +209,8 @@ int32_t fp_guard() {
                L"The mod Frost Dark Pointer is running in Windhawk. Turn it off first, then start this again.");
         return 1;
     }
-    std::wstring path = Myself(), line = L"\"" + path + L"\" --run";
+    std::wstring path = Myself(), line = L"\"" + path + L"\" --run " + std::to_wstring(GetCurrentProcessId());
+    if (updated) line += L" " + std::to_wstring(helper);
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi;
@@ -260,7 +270,15 @@ void fp_wishes(Wishes* w) {
     *w = {s.blurStrength, s.blurLength, s.blurSpeed, s.blur, s.pushScreen, s.pressPointer, s.transitions, s.white};
 }
 
+int32_t fp_auto_update() { return Setting(L"autoUpdate", 0); }
+int32_t fp_restarted() { return Updates::restarted; }
+void fp_updates_ready(int32_t automatic) {
+    Updates::Ready();
+    if (automatic) Updates::Check(true);
+}
+
 void fp_poll(Input* in) {
+    if (Updates::Closing()) Quit();
     static POINT last;
     static double looked = -10, heldAt;
     static bool full;

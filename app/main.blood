@@ -33,6 +33,9 @@ struct Wishes {
 }
 
 extern service Host {
+    fn auto_update() -> i32 = "fp_auto_update"
+    fn restarted() -> i32 = "fp_restarted"
+    fn updates_ready(automatic: i32) = "fp_updates_ready"
     fn guard() -> i32 = "fp_guard"
     fn start() -> i32 = "fp_start"
     fn stop() = "fp_stop"
@@ -93,6 +96,11 @@ fn run() needs { Host } {
     Host.wishes(mut wish)
     let pointers = paint_all(Host.pointer_px().to_i64(), wish.white != 0)
     give_all(pointers)
+    if frost.update_on_start(Host.auto_update(), Host.restarted()) {
+        Host.updates_ready(1)
+    } else {
+        Host.updates_ready(0)
+    }
     let look = frost.Look.new(wish.transitions != 0)
     let spring = frost.Spring { x: 0.0, v: 0.0 }
     let smear = frost.Smear.new()

@@ -1,5 +1,12 @@
 namespace frost
 
+test "automatic updates require consent and skip restarts" {
+    assert !update_on_start(0, 0)
+    assert update_on_start(1, 0)
+    assert !update_on_start(1, 1)
+    assert !update_on_start(2, 0)
+}
+
 priv fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
 
 priv fn alpha(s: Sprite, x: u64, y: u64) -> u8 { s.pixels[(y * s.size + x) * 4 + 3] }

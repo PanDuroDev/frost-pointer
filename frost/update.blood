@@ -1,0 +1,6 @@
+namespace frost
+
+/// Only an explicit opt-in starts an update. Never retry during recovery.
+pub fn update_on_start(enabled: i32, restarted: i32) -> bool {
+    enabled == 1 && restarted == 0
+}

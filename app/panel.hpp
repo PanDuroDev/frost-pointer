@@ -43,6 +43,8 @@ static void SaveSetting(PCWSTR name, int value) {
     SetEvent(g_wake);
 }
 
+#include "update.hpp"
+
 struct Choice { PCWSTR ar, en; int value; };
 enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes };
 struct Row {
@@ -94,6 +96,9 @@ static const std::vector<Page>& Pages() {
                 {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
                 {kPick, L"theme", L"المظهر", L"Appearance", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
                 {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
+            {L"التحديثات", L"Updates", {
+                {kButton, L"update", L"البحث عن تحديث", L"Check for updates", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تحقق", L"Check", 0}}},
+                {kToggle, L"autoUpdate", L"التحديث تلقائيًا عند التشغيل", L"Install updates at startup", L"يعيد تشغيل البرنامج بعد التثبيت", L"Restarts Frost Pointer after installation"}}},
             {L"Frost Pointer", L"Frost Pointer", {
                 {kButton, L"home", L"صفحة المشروع والتحديثات", L"Project page and updates", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"فتح", L"Open", 0}}},
                 {kButton, L"reset", L"إرجاع كل الإعدادات لأصلها", L"Put all settings back", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إرجاع", L"Reset", 0}}},
@@ -645,7 +650,10 @@ class Panel {
             case kPick: case kList: Put(*r, r->choices[k].value); break;
             case kTool: Put(*r, Value(*r) ^ 1 << k); break;
             case kButton:
-                if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
+                if (!wcscmp(r->key, L"update")) {
+                    if (!Updates::Check(false)) Inform(L"الفحص جارٍ أو تعذر بدء التحديث.", L"A check is in progress or the updater could not start.");
+                }
+                else if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
                 else if (!wcscmp(r->key, L"quit")) Quit();
                 else if (Now() - sureAt > 4) sureAt = Now();  // asks once more
                 else {

@@ -1,5 +1,9 @@
 // Uses every tool of the ring the way a person does: a real mouse, a real keyboard and a real window of another program.
 // Saves a picture of every step. Only for GitHub's computers: it clicks, types, copies and takes pictures of the screen.
+#define FROST_UPDATE_FIXTURE
+#include <atomic>
+static std::atomic<int> checks;
+static bool FixtureCheck(bool automatic) { checks += automatic ? 10 : 1; return true; }
 #include "../app/host.cpp"
 
 static int g_bad;
@@ -205,6 +209,13 @@ int wmain(int count, wchar_t** args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WCHAR here[8];
     if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", here, 8)) return puts("This moves the mouse and clicks; it only runs on GitHub."), 1;
+    if (count == 3 && !wcscmp(args[1], L"--updated")) {
+        Updates::restart = wcstoul(args[2], nullptr, 10);
+        if (!Updates::restart || wcsstr(args[0], L"fail.exe")) return 1;
+        Updates::Ready();
+        Sleep(1500);
+        return 0;
+    }
     if (count > 1 && !wcscmp(args[1], L"page")) return Page();
     g_out = count > 1 ? args[1] : L".";
     DEVMODEW mode{};
@@ -497,6 +508,15 @@ int wmain(int count, wchar_t** args) {
         Check("a button of the ring can be left out", still() && g_settings.ringHide == 1 << aColor, std::to_string(g_settings.ringHide));
         Click(spot(option(L"ringHide") * 20 + aColor)), rest();
         Click(spot(Panel::kPage + 4)), rest();
+        Check("updates are opt-in", fp_auto_update() == 0);
+        Click(spot(option(L"update"))), rest();
+        Check("manual check from General", checks == 1);
+        Click(spot(option(L"autoUpdate"))), rest();
+        Check("automatic updates persist", fp_auto_update() == 1);
+        fp_updates_ready(fp_auto_update());
+        Check("automatic check on startup", checks == 11);
+        Click(spot(option(L"autoUpdate"))), rest();
+        Check("automatic updates can be disabled", fp_auto_update() == 0);
         Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), rest();
         Shoot(L"settings-light");
         Click(spot(option(L"theme") * 20 + 2)), rest();
