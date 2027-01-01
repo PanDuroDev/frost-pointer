@@ -665,13 +665,19 @@ class Panel {
         dirty = true;
     }
 
+    static POINT MessageAt() {
+        DWORD at = GetMessagePos();
+        return {GET_X_LPARAM(at), GET_Y_LPARAM(at)};
+    }
+
     LRESULT Handle(UINT message, WPARAM wp, LPARAM lp) {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         switch (message) {
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
                 SetCapture(window);
                 GetWindowRect(window, &held);
-                GetCursorPos(&grip);
+                // where it was pressed, not where the mouse has got to since
+                grip = MessageAt();
                 edge = EdgeAt(p), pressed = edge ? 0 : Find(p), moving = !edge && !pressed;
                 if (moving && message == WM_LBUTTONDBLCLK && p.y < kHead * scale) { moving = false; ReleaseCapture(); Zoom(); return 0; }
                 if (auto* r = pressed >= kOption && pressed < kOption * 20 ? RowOf(pressed) : nullptr; r && r->kind == kSlider) Pull(p);
@@ -681,8 +687,7 @@ class Panel {
             case WM_MOUSEMOVE: {
                 TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, window, 0};
                 TrackMouseEvent(&t);
-                POINT now;
-                GetCursorPos(&now);
+                POINT now = MessageAt();
                 int dx = now.x - grip.x, dy = now.y - grip.y;
                 if (moving) {
                     if (big && hypot(dx, dy) < 6) return 0;
@@ -717,6 +722,7 @@ class Panel {
             }
             case WM_MOUSELEAVE: if (hover) hover = 0, dirty = true; return 0;
             case WM_LBUTTONUP: {
+                if (moving || edge) Handle(WM_MOUSEMOVE, wp, lp);  // it ends where it was let go
                 int id = pressed;
                 auto* r = id >= kOption && id < kOption * 20 ? RowOf(id) : nullptr;
                 if (r && r->kind == kSlider) Put(*r, Value(*r));
