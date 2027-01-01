@@ -36,9 +36,16 @@ public static class Live {
     public static bool Visible(string windowClass) { return IsWindowVisible(FindWindowW(windowClass, null)); }
     public static void Button(bool down) { Send(down ? 2 : 4, 0, 0); }
     // "width x hotspot", and "blank" when nothing of it can be seen
-    public static string Arrow() {
+    public static string Arrow() { return Describe(LoadCursorW(IntPtr.Zero, (IntPtr)32512)); }
+    // the one on screen, which need not be the arrow
+    public static string Shown() {
+        var c = new CURSORINFO(); c.size = Marshal.SizeOf(typeof(CURSORINFO));
+        GetCursorInfo(ref c);
+        return Describe(c.cursor);
+    }
+    static string Describe(IntPtr cursor) {
         ICONINFO i; BITMAP b;
-        if (!GetIconInfo(LoadCursorW(IntPtr.Zero, (IntPtr)32512), out i)) return "none";
+        if (!GetIconInfo(cursor, out i)) return "none";
         GetObjectW(i.color != IntPtr.Zero ? i.color : i.mask, Marshal.SizeOf(typeof(BITMAP)), out b);
         string s = b.width + " hot " + i.x + "," + i.y + (i.color == IntPtr.Zero ? " blank" : "");
         if (i.color != IntPtr.Zero) DeleteObject(i.color);
@@ -70,7 +77,7 @@ public static class Live {
         while (w.Elapsed.TotalSeconds < seconds) {
             double a = w.Elapsed.TotalSeconds * turns * 2 * Math.PI;
             Move(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
-            n++; if (Blur()) seen++; if (Arrow().EndsWith("blank")) blank++;
+            n++; if (Blur()) seen++; if (Shown().EndsWith("blank")) blank++;
             if (!taken && w.Elapsed.TotalSeconds > seconds * .6) { taken = true; Shot(shot); }
             Thread.Sleep(2);
         }
@@ -116,9 +123,9 @@ Check 'the pointer comes back when it stops' ($ms -ge 0) "$ms ms, $([Live]::Arro
 [Live]::Move(300, 300); Start-Sleep -Milliseconds 300
 [Live]::Button($true)
 $drag = [Live]::Circle(1.2, 2.2, 200, $null)
-$ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -notmatch 'blank' }
+$ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Shown() -notmatch 'blank' }
 Start-Sleep -Milliseconds 400
-Check 'it also comes back while the button is still down' ([int]($drag -split ' ')[0] -ge 70 -and $ms -ge 0 -and [Live]::Arrow() -notmatch 'blank') "blur, hidden before: $drag %; $ms ms, $([Live]::Arrow())"
+Check 'it also comes back while the button is still down' ([int]($drag -split ' ')[0] -ge 70 -and $ms -ge 0 -and [Live]::Shown() -notmatch 'blank') "blur, hidden before: $drag %; $ms ms, $([Live]::Shown())"
 [Live]::Button($false)
 $ms = WaitFor 1500 { [Live]::Arrow() -eq $ours }
 Check 'releasing brings the pointer to rest' ($ms -ge 0) "$ms ms"
