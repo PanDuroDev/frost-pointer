@@ -25,6 +25,13 @@ public static class Live {
     [DllImport("user32")] static extern int GetSystemMetrics(int i);
     [DllImport("user32")] static extern bool SetProcessDPIAware();
     [DllImport("winmm")] static extern int timeBeginPeriod(int ms);
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEKEYS { public int size, flags, max, time, ctrl, r1, r2; }
+    [DllImport("user32")] static extern bool SystemParametersInfoW(int a, int n, ref MOUSEKEYS k, int f);
+    // GitHub's computers have no mouse, and Windows shows no pointer then. The mouse made of keys counts as one
+    public static void Plug() {
+        var k = new MOUSEKEYS { size = 28, flags = 0x3, max = 40, time = 3000 };
+        SystemParametersInfoW(0x37, 28, ref k, 0);
+    }
     static void Send(int flags, double x, double y) {
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         SendInput(1, new[] { new INPUT { dx = (int)(x * 65535 / (w - 1)), dy = (int)(y * 65535 / (h - 1)), flags = flags } }, Marshal.SizeOf(typeof(INPUT)));
@@ -83,12 +90,13 @@ function WaitFor($ms, [scriptblock]$what) {
     return -1
 }
 [Live]::Init()
+[Live]::Plug()
 New-Item -ItemType Directory -Force $Out | Out-Null
 $form = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 40; Top = 40; Width = 900; Height = 620; BackColor = 'SteelBlue'; TopMost = $true }
 $form.Show(); [Windows.Forms.Application]::DoEvents()
 [Live]::Move(300, 300); Start-Sleep -Milliseconds 300
 $before = [Live]::Arrow()
-Write-Host "before: $before, $([Live]::OnScreen())"
+Check 'this computer shows a pointer at all' ([Live]::OnScreen() -like 'flags 1*') "$before, $([Live]::OnScreen())"
 
 $guard = Start-Process $Exe -PassThru
 $ms = WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before }
@@ -110,10 +118,10 @@ Check 'the pointer comes back when it stops' ($ms -ge 0) "$ms ms, $([Live]::Arro
 
 [Live]::Move(300, 300); Start-Sleep -Milliseconds 300
 [Live]::Button($true)
-[void][Live]::Circle(1.2, 2.2, 200, $null)
+$drag = [Live]::Circle(1.2, 2.2, 200, $null)
 $ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -notmatch 'blank' }
 Start-Sleep -Milliseconds 400
-Check 'it also comes back while the button is still down' ($ms -ge 0 -and [Live]::Arrow() -notmatch 'blank') "$ms ms, $([Live]::Arrow())"
+Check 'it also comes back while the button is still down' ([int]($drag -split ' ')[0] -ge 70 -and $ms -ge 0 -and [Live]::Arrow() -notmatch 'blank') "blur, hidden before: $drag %; $ms ms, $([Live]::Arrow())"
 [Live]::Shot("$Out\held.png")
 [Live]::Button($false)
 $ms = WaitFor 1500 { [Live]::Arrow() -eq $ours }
