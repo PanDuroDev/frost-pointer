@@ -31,6 +31,9 @@ public static class Live {
     }
     public static void Init() { SetProcessDPIAware(); timeBeginPeriod(1); }
     public static void Move(double x, double y) { Send(0x8001, x, y); }
+    [DllImport("user32")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+    public static void Ctrl(bool down) { keybd_event(0x11, 0, down ? 0 : 2, IntPtr.Zero); }
+    public static bool Visible(string windowClass) { return IsWindowVisible(FindWindowW(windowClass, null)); }
     public static void Button(bool down) { Send(down ? 2 : 4, 0, 0); }
     // "width x hotspot", and "blank" when nothing of it can be seen
     public static string Arrow() {
@@ -100,12 +103,11 @@ Start-Sleep 1
 $ours = [Live]::Arrow()
 $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | Where-Object Name -eq (Split-Path $Exe -Leaf)
 $p = Get-Process -Id $child.ProcessId
-[Live]::Shot("$Out\rest.png")
 
 $slow = [Live]::Circle(2, .08, 120, $null)
 Check 'moving slowly shows no blur' ([int]($slow -split ' ')[0] -le 2) "blur, hidden: $slow %"
 $c0 = $p.TotalProcessorTime.TotalMilliseconds; $t = [Diagnostics.Stopwatch]::StartNew()
-$fast = [Live]::Circle(3, 2.2, 200, "$Out\fast.png")
+$fast = [Live]::Circle(3, 2.2, 200, $null)
 $p.Refresh(); $cpu = 100 * ($p.TotalProcessorTime.TotalMilliseconds - $c0) / $t.ElapsedMilliseconds
 Check 'moving fast shows the blur instead of the pointer' ([int]($fast -split ' ')[0] -ge 80 -and [int]($fast -split ' ')[1] -ge 80) "blur, hidden: $fast %; $([math]::Round($cpu,1)) % of one core"
 $ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -eq $ours }
@@ -117,10 +119,30 @@ $drag = [Live]::Circle(1.2, 2.2, 200, $null)
 $ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -notmatch 'blank' }
 Start-Sleep -Milliseconds 400
 Check 'it also comes back while the button is still down' ([int]($drag -split ' ')[0] -ge 70 -and $ms -ge 0 -and [Live]::Arrow() -notmatch 'blank') "blur, hidden before: $drag %; $ms ms, $([Live]::Arrow())"
-[Live]::Shot("$Out\held.png")
 [Live]::Button($false)
 $ms = WaitFor 1500 { [Live]::Arrow() -eq $ours }
 Check 'releasing brings the pointer to rest' ($ms -ge 0) "$ms ms"
+
+# the other windows of the program: the pressed screen, and the ring
+[Live]::Move(500, 400); Start-Sleep -Milliseconds 600
+[Live]::Button($true)
+$ms = WaitFor 1500 { [Live]::Visible('FrostPointer') }
+Start-Sleep -Milliseconds 300
+[Live]::Button($false)
+$back = WaitFor 2000 { -not [Live]::Visible('FrostPointer') }
+Check 'the screen sinks in with a press and rises again' ($ms -ge 0 -and $back -ge 0) "in $ms ms, out $back ms"
+Start-Sleep -Milliseconds 500
+[Live]::Ctrl($true); Start-Sleep -Milliseconds 80
+[Live]::Button($true); Start-Sleep -Milliseconds 60; [Live]::Button($false)
+[Live]::Ctrl($false)
+$ms = WaitFor 3000 { [Live]::Visible('FrostPointerMenu') }
+$sank = [Live]::Visible('FrostPointer')
+Start-Sleep -Milliseconds 800
+Check 'Ctrl and a click open the ring and do not press the screen' ($ms -ge 0 -and -not $sank) "$ms ms"
+[Live]::Move(850, 600); Start-Sleep -Milliseconds 100
+[Live]::Button($true); Start-Sleep -Milliseconds 60; [Live]::Button($false)
+$ms = WaitFor 3000 { -not [Live]::Visible('FrostPointerMenu') }
+Check 'a click beside the ring closes it' ($ms -ge 0) "$ms ms"
 
 Start-Sleep 2
 $p.Refresh(); $c0 = $p.TotalProcessorTime.TotalMilliseconds; $h0 = $p.HandleCount

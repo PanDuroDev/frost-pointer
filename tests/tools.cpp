@@ -214,7 +214,7 @@ int wmain(int count, wchar_t** args) {
     Sleep(1000);
     printf("screen %dx%d (%ld)\n", GetSystemMetrics(0), GetSystemMetrics(1), changed);
     SaveSetting(L"language", 2);
-    WriteSites(L"https://youtube.com\nhttps://github.com\nhttps://www.wikipedia.org/\n");
+    WriteSites(L"https://youtube.com\nhttps://github.com\n");
 
     std::wstring line = L"\"" + Myself() + L"\" page";
     STARTUPINFOW si{};
@@ -248,7 +248,8 @@ int wmain(int count, wchar_t** args) {
 
     // what it does to the window
     Check("keep on top", Use(at, aPin) && WaitFor(1500, [&] { return GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST; }) >= 0);
-    Sleep(300);
+    Check("it says what it did", WaitFor(2000, [] { return g_ring->note == Say().action[aPin] && Now() - g_ring->noteAt < 2; }) >= 0, Said());
+    Sleep(350);
     Shoot(L"note");
     Sleep(1800);
     Check("and not any more", Use(at, aPin) && WaitFor(1500, [&] { return !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST); }) >= 0);
@@ -266,7 +267,7 @@ int wmain(int count, wchar_t** args) {
     WIN32_FIND_DATAW found{};
     bool used = Use(at, aShot);
     bool there = WaitFor(4000, [&] { HANDLE f = FindFirstFileW(wanted.c_str(), &found); if (f != INVALID_HANDLE_VALUE) FindClose(f); return f != INVALID_HANDLE_VALUE && IsClipboardFormatAvailable(CF_DIB); }) >= 0;
-    Check("a picture of the window is saved and copied", used && there, Utf8(found.cFileName) + ", " + std::to_string(found.nFileSizeLow) + " bytes; " + Said());
+    Check("a picture of the window is saved and copied", used && there && WaitFor(3000, [] { return g_ring->note == Say().saved; }) >= 0, Utf8(found.cFileName) + ", " + std::to_string(found.nFileSizeLow) + " bytes; " + Said());
     Sleep(1800);
 
     // a colour
@@ -335,12 +336,13 @@ int wmain(int count, wchar_t** args) {
         size_t before = LoadSites().size();
         Click(SiteOf((int)g_ring->sites.size()));
         Sleep(1000);
-        Type(L"example.com");
+        Type(L"wikipedia.org/wiki/Cat");
         Sleep(300);
         Shoot(L"site-field");
         Key(VK_RETURN, true), Key(VK_RETURN, false);
         Check("a site is added", WaitFor(3000, [&] { return LoadSites().size() == before + 1; }) >= 0, std::to_string(before) + " -> " + std::to_string(LoadSites().size()));
-        Sleep(1500);
+        Check("with its own picture", WaitFor(15000, [] { return GetFileAttributesW(IconFile(L"wikipedia.org").c_str()) != INVALID_FILE_ATTRIBUTES; }) >= 0);
+        Sleep(1000);
         Shoot(L"site-added");
         Click({GetSystemMetrics(0) - 60, 60});
     } else Check("the ring offers sites on the desktop", false);
