@@ -87,6 +87,13 @@ test "the speed is measured and the path covers the span" {
     assert near(path[path.len() - 1].x, 1000.0, 1.0e-6)
 }
 
+test "a jump over a pause is no movement" {
+    let path: Vec<Sample> = []
+    let speed = recent([Sample { x: 0.0, y: 0.0, t: 9.5 }, Sample { x: 400.0, y: 0.0, t: 9.999 }], 10.0, SPAN, mut path)
+    assert speed == 0.0
+    assert near(path[0].x, 400.0, 1.0e-6)
+}
+
 test "a steady movement is carried on, a pointer that stands is not" {
     let path: Vec<Sample> = []
     let _ = recent(run_right(2000.0, 10.0), 10.0, SPAN, mut path)

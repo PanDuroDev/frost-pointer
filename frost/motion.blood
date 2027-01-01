@@ -8,6 +8,9 @@ pub struct Sample { x: f64, y: f64, t: f64 }
 /// The time a camera's shutter would be open.
 pub const SPAN: f64 = 0.04
 
+/// Two places further apart in time than this are not one movement.
+priv const PAUSE: f64 = 0.05
+
 pub fn apart(a: Sample, b: Sample) -> f64 {
     let dx = a.x - b.x
     let dy = a.y - b.y
@@ -40,7 +43,8 @@ pub fn recent(samples: [Sample], now: f64, span: f64, mut path: Vec<Sample>) -> 
     let length: f64 = 0.0
     let i = n
     while i > 1 && samples[i - 1].t > now - 0.02 {
-        length += apart(samples[i - 1], samples[i - 2])
+        // Windows tells of a movement before it has moved the pointer, so what comes after a pause may belong to before it
+        if samples[i - 1].t - samples[i - 2].t <= PAUSE { length += apart(samples[i - 1], samples[i - 2]) }
         i -= 1
     }
     let first = n
@@ -51,7 +55,7 @@ pub fn recent(samples: [Sample], now: f64, span: f64, mut path: Vec<Sample>) -> 
         let b = samples[first]
         let k = (now - span - a.t) / std.f64.max(1.0e-6, b.t - a.t)
         // after a pause the old point says nothing about this movement
-        if b.t - a.t > 0.05 { k = 1.0 }
+        if b.t - a.t > PAUSE { k = 1.0 }
         path.push(Sample { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, t: now - span })
     }
     for j in first..n { path.push(samples[j]) }
