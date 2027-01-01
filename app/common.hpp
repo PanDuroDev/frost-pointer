@@ -4,6 +4,7 @@
 #include <windowsx.h>
 using QWORD = unsigned long long;  // the header for raw input wants it
 #include <audiopolicy.h>
+#include <bcrypt.h>
 #include <d2d1_3.h>
 #include <d2d1svg.h>
 #include <d3d11.h>
@@ -20,6 +21,7 @@ using QWORD = unsigned long long;  // the header for raw input wants it
 #include <tlhelp32.h>
 #include <urlmon.h>
 #include <wincodec.h>
+#include <winhttp.h>
 
 // Windows' headers take these words for themselves
 #undef small
@@ -108,7 +110,7 @@ static void LoadSettings() {
     s.blurSpeed = num(L"blurFrom", 16, 3, 200);
     s.menuSize = num(L"menuSize", 100, 70, 200) / 100;
     s.white = Setting(L"white", 0);
-    s.ringHide = Setting(L"ringHide", 0) & ~(1 << 1);  // the area stays: an empty ring would be no ring
+    s.ringHide = Setting(L"ringHide", 0);
     s.menu = Setting(L"menu", kMenuCtrl) & 15;
     s.language = (int)num(L"language", 0, 0, 2);
     g_settings = s;
@@ -183,7 +185,7 @@ static HWND g_host;
 static HICON g_icon;
 static std::atomic<HWND> g_panel, g_panelGlass;  // the settings, and the glass that shows them
 
-#define FP_VERSION L"1.2.0"
+#define FP_VERSION L"1.3.0"
 static std::atomic<int> g_held, g_presses;
 static std::atomic<double> g_movedAt;
 static SRWLOCK g_pathLock = SRWLOCK_INIT;

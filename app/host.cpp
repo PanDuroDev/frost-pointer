@@ -12,7 +12,9 @@
 #include "liquid.hpp"
 #include "color.hpp"
 #include "area.hpp"
+#include "picture.hpp"
 #include "mini.hpp"
+#include "shortcuts.hpp"
 #include "ring.hpp"
 #include "menu.hpp"
 #include "panel.hpp"
@@ -22,7 +24,7 @@ struct Input {
     double now, x, y, moved_at, dpi;
     int32_t held, presses;      // the buttons that press
     int32_t seen;               // the number of the pointer on screen, 0: a foreign one, -1: none
-    int32_t over_panel, fullscreen, menu, reload, quit;
+    int32_t over_panel, fullscreen, menu, reload, quit, paused;
 };
 struct Wishes {  // the settings that Blood needs
     double blur_strength, blur_length, blur_speed;
@@ -85,6 +87,7 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
     if (g_taskbar && message == g_taskbar) Tray(NIM_ADD);
     switch (message) {
         case WM_SETTINGCHANGE:
+            if (g_keyWindow) UpdateApp();
             // Windows loaded its own pointers again (0x2029: a new pointer size)
             if (wp == SPI_SETCURSORS || wp == 0x2029) g_reload = g_otherPointers = true, SetEvent(g_wake);
             break;
@@ -93,6 +96,16 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
             g_screenChanged = g_reload = true;
             SetEvent(g_wake);
             break;
+        case FP_BIND: {
+            bool ok = Bind(window, (int)wp, (int)lp, true);
+            WatchClicks();
+            return ok;
+        }
+        case WM_HOTKEY: {
+            POINT p;
+            if (GetCursorPos(&p)) LaunchTool(BoundTool((int)wp - kFirstKey), p);
+            return 0;
+        }
         case FP_TRAY:
             if (LOWORD(lp) == WM_LBUTTONUP) OpenPanel();
             else if (LOWORD(lp) == WM_RBUTTONUP) ShowTrayMenu(window);
@@ -119,6 +132,16 @@ static DWORD WINAPI Listen(void* ready) {
     // the keyboard only to know when Ctrl, Shift or Alt goes down
     RAWINPUTDEVICE devices[] = {{1, 2, RIDEV_INPUTSINK, g_host}, {1, 6, RIDEV_INPUTSINK, g_host}};
     if (g_host && !RegisterRawInputDevices(devices, 2, sizeof *devices)) DestroyWindow(g_host), g_host = nullptr;
+    HWINEVENTHOOK foreground = nullptr;
+    if (g_host) {
+        g_keyWindow = g_host;
+        foreground = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, ForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+        UpdateApp();
+        for (int i = 0; i < kTools; i++)
+            if (!Bind(g_host, i, Setting((L"shortcut" + std::to_wstring(i)).c_str(), 0), false))
+                Log(L"Shortcut unavailable for tool %d", i);
+        WatchClicks();
+    }
     SetEvent((HANDLE)ready);
     if (!g_host) return 1;
     for (bool on = true; on;) {
@@ -133,6 +156,7 @@ static DWORD WINAPI Listen(void* ready) {
         // let some more movements come together; anything else is answered at once
         if (on && any) MsgWaitForMultipleObjectsEx(0, nullptr, slow ? 8 : 4, QS_ALLINPUT & ~(QS_RAWINPUT | QS_MOUSE | QS_KEY), 0);
     }
+    if (foreground) UnhookWinEvent(foreground);
     if (g_hook) UnhookWindowsHookEx(g_hook), g_hook = nullptr;
     Tray(NIM_DELETE);
     DestroyWindow(g_host);
@@ -189,8 +213,15 @@ extern "C" {
 int32_t fp_guard() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     LoadSettings();
-    if (wcsstr(GetCommandLineW(), L"--run")) return 0;
-    CreateMutexW(nullptr, FALSE, L"Local\\FrostPointer");
+    int count = 0;
+    auto args = CommandLineToArgvW(GetCommandLineW(), &count);
+    bool child = count >= 2 && !wcscmp(args[1], L"--run");
+    bool updated = count == 3 && !wcscmp(args[1], L"--updated");
+    DWORD older = updated ? wcstoul(args[2], nullptr, 10) : 0;
+    if (child) Updates::waiter = count > 2 ? wcstoul(args[2], nullptr, 10) : 0, Updates::told = count > 3 ? wcstoul(args[3], nullptr, 10) : 0;
+    LocalFree(args);
+    if (child) return 0;
+    HANDLE only = CreateMutexW(nullptr, FALSE, L"Local\\FrostPointer");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         Inform(L"البرنامج شغال. إعداداته وإغلاقه من أيقونته جنب الساعة.", L"Frost Pointer is already running. Its icon next to the clock has the settings and closes it.");
         return 1;
@@ -200,7 +231,9 @@ int32_t fp_guard() {
                L"The mod Frost Dark Pointer is running in Windhawk. Turn it off first, then start this again.");
         return 1;
     }
-    std::wstring path = Myself(), line = L"\"" + path + L"\" --run";
+    std::wstring path = Myself(), line = L"\"" + path + L"\" --run " + std::to_wstring(GetCurrentProcessId());
+    if (older) line += L" " + std::to_wstring(older);
+    HANDLE newer = CreateEventW(nullptr, TRUE, FALSE, Updates::EventName(L"Install", GetCurrentProcessId()).c_str());
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi;
@@ -211,6 +244,10 @@ int32_t fp_guard() {
     CloseHandle(pi.hProcess);
     BringAllBack();
     RestorePointers();
+    if (newer && WaitForSingleObject(newer, 0) == WAIT_OBJECT_0) {
+        CloseHandle(only);  // the next one shall not think that this one still runs
+        Updates::Replace(path);
+    }
     return 1;
 }
 
@@ -260,6 +297,9 @@ void fp_wishes(Wishes* w) {
     *w = {s.blurStrength, s.blurLength, s.blurSpeed, s.blur, s.pushScreen, s.pressPointer, s.transitions, s.white};
 }
 
+// The pointers are there for the first time
+void fp_started() { Updates::Started(); }
+
 void fp_poll(Input* in) {
     static POINT last;
     static double looked = -10, heldAt;
@@ -296,7 +336,10 @@ void fp_poll(Input* in) {
     if (in->presses || now - panelAt > (at.x != panelBy.x || at.y != panelBy.y ? .05 : .5)) panelBy = at, panelAt = now, panel = IsSystemPanel(front = GetForegroundWindow()) || IsSystemPanel(GetAncestor(WindowFromPoint(at), GA_ROOT));
     in->over_panel = panel;
     if (now - looked > .3 || in->presses) looked = now, full = g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST));
-    in->fullscreen = full;
+    bool off = EffectsOff();
+    in->paused = off;
+    in->fullscreen = full || off;
+    if (off) in->over_panel = 1, in->presses = in->held = 0;
     CURSORINFO ci{};
     ci.cbSize = sizeof ci;
     in->seen = -1;

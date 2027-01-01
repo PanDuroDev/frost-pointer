@@ -17,6 +17,7 @@ struct Input {
     menu: i32
     reload: i32
     quit: i32
+    paused: i32
 }
 
 /// The settings that matter here.
@@ -33,6 +34,7 @@ struct Wishes {
 }
 
 extern service Host {
+    fn started() = "fp_started"
     fn guard() -> i32 = "fp_guard"
     fn start() -> i32 = "fp_start"
     fn stop() = "fp_stop"
@@ -87,12 +89,13 @@ fn give_all(p: Pointers) needs { Host } {
 fn run() needs { Host } {
     Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0, false).pixels, 32)
 
-    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0 }
+    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0, paused: 0 }
     Host.poll(mut io)
     let wish = Wishes { blur_strength: 0.5, blur_length: frost.SPAN, blur_speed: 16.0, blur: 1, push_screen: 1, press_pointer: 1, transitions: 1, white: 0 }
     Host.wishes(mut wish)
     let pointers = paint_all(Host.pointer_px().to_i64(), wish.white != 0)
     give_all(pointers)
+    Host.started()
     let look = frost.Look.new(wish.transitions != 0)
     let spring = frost.Spring { x: 0.0, v: 0.0 }
     let smear = frost.Smear.new()
@@ -122,6 +125,11 @@ fn run() needs { Host } {
                 smear = frost.Smear.new()
                 given = 9999
             }
+        }
+        look.soft = wish.transitions != 0 && io.paused == 0
+        if io.paused != 0 {
+            pressed = false
+            spring = frost.Spring { x: 0.0, v: 0.0 }
         }
         let idle = now - io.moved_at
 

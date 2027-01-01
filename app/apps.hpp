@@ -2,7 +2,7 @@
 // The ring: a menu around the pointer with actions for the app that was clicked
 
 enum Action { aShot, aArea, aText, aColor, aMini, aMin, aClose, aPin, aMute, aPlay, aSites, aCount, gBigger, gSmaller, gBack };
-enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT, MENU_WARM };
+enum { MENU_OPEN = WM_APP + 1, MENU_DOWN, MENU_UP, MENU_CLOSE, MENU_WHEEL, MENU_NOTE, MENU_DETAILS, MENU_RIGHT, MENU_EDIT, MENU_WARM, MENU_TOOL };
 
 // The mouse hook may only keep clicks back while the ring is really there. It asks for the ring and the ring answers; while it
 // is open it says so again and again. Without a fresh answer every click goes where it belongs.
@@ -150,24 +150,28 @@ struct Target {
         path = PathOf(pid);
     }
 
+    // What a program calls itself
+    static std::wstring Called(const std::wstring& path) {
+        DWORD none, size = path.empty() ? 0 : GetFileVersionInfoSizeW(path.c_str(), &none);
+        std::vector<BYTE> info(size);
+        struct { WORD language, page; }* codes;
+        WCHAR *value, text[64];
+        UINT length;
+        if (size && GetFileVersionInfoW(path.c_str(), 0, size, info.data()) && VerQueryValueW(info.data(), L"\\VarFileInfo\\Translation", (void**)&codes, &length) && length >= 4) {
+            swprintf_s(text, L"\\StringFileInfo\\%04x%04x\\FileDescription", codes->language, codes->page);
+            if (VerQueryValueW(info.data(), text, (void**)&value, &length) && length > 1) return value;
+        }
+        std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
+        return name.substr(0, name.find_last_of(L'.'));
+    }
+
     // Name, picture and sound take longer; the ring does not wait for them
     void Study() {
         if (!app) return;
         WCHAR text[256] = L"";
         if (store && InternalGetWindowText(window, text, 256)) name = text;
         if (path.empty()) path = PathOf(pid);
-        if (name.empty() && !path.empty()) {
-            DWORD none, size = GetFileVersionInfoSizeW(path.c_str(), &none);
-            std::vector<BYTE> info(size);
-            struct { WORD language, page; }* codes;
-            WCHAR* value;
-            UINT length;
-            if (size && GetFileVersionInfoW(path.c_str(), 0, size, info.data()) && VerQueryValueW(info.data(), L"\\VarFileInfo\\Translation", (void**)&codes, &length) && length >= 4) {
-                swprintf_s(text, L"\\StringFileInfo\\%04x%04x\\FileDescription", codes->language, codes->page);
-                if (VerQueryValueW(info.data(), text, (void**)&value, &length) && length > 1) name = value;
-            }
-            if (name.empty()) name = path.substr(path.find_last_of(L'\\') + 1), name = name.substr(0, name.find_last_of(L'.'));
-        }
+        if (name.empty()) name = Called(path);
         if (name.empty() && InternalGetWindowText(window, text, 256)) name = text;
         if (name.size() > 34) name = name.substr(0, 33) + L"…";
         DWORD_PTR got = 0;
@@ -184,7 +188,6 @@ struct Target {
     LONG ExStyle() const { return GetWindowLongW(window, GWL_EXSTYLE); }
 
     bool Can(int action) const {
-        if (g_settings.ringHide >> action & 1) return false;
         if (action <= aColor) return true;
         if (action == aSites) return !app || (!small && IsBrowser(path));
         if (!app) return false;
@@ -298,8 +301,12 @@ MediaSession Target::Player() const {
     return media;
 }
 
+static bool EditPicture(std::vector<DWORD>& pixels, int& w, int& h, HMONITOR monitor);
+
 // The window itself, also where others cover it; the whole screen for the desktop
-static bool Capture(const Target& target) {
+static bool FinishPicture(const Target& target, std::vector<DWORD>& picture, int cw, int ch, bool edit, bool& cancelled);
+
+static bool Capture(const Target& target, bool& cancelled) {
     RECT whole{}, seen{};
     if (target.app) {
         if (!GetWindowRect(target.window, &whole)) return false;
@@ -348,6 +355,15 @@ static bool Capture(const Target& target) {
     DeleteDC(dc);
     ReleaseDC(nullptr, screen);
     if (!ok) return false;
+
+    return FinishPicture(target, picture, cw, ch, Setting(L"editPicture", 0), cancelled);
+}
+
+static bool FinishPicture(const Target& target, std::vector<DWORD>& picture, int cw, int ch, bool edit, bool& cancelled) {
+    if (edit && !EditPicture(picture, cw, ch, target.monitor)) {
+        cancelled = true;
+        return false;
+    }
 
     // as a PNG into Pictures\Screenshots
     ComPtr<IWICImagingFactory> wic;

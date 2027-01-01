@@ -1,6 +1,6 @@
 // The liquid glass: first the field of distances, then the glass itself
 struct Drop { float4 a, b, tint, box; };
-cbuffer C : register(b0) { float2 size; float scale, melt; float count, fade, gap, mist; float4 knob, turn; Drop drops[40]; };
+cbuffer C : register(b0) { float2 size; float scale, melt; float count, fade, gap, mist; float4 knob, turn; Drop drops[64]; };
 Texture2D behind : register(t0); Texture2D ink : register(t1); Texture2D field : register(t2); Texture2D tints : register(t3);
 SamplerState smp : register(s0);
 float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
