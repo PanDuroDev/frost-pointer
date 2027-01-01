@@ -170,7 +170,10 @@ class Panel {
     bool Step(int id, float to, float dt, float stiff = 420, float damp = 32) {
         auto [it, fresh] = moves.try_emplace(id);
         if (fresh) it->second.x = to;
-        return it->second.Step(to, dt, stiff, damp);
+        // a slow computer shows fewer pictures of a movement, not a slower one
+        bool more = false;
+        for (float left = dt; left > 0; left -= .016f) more = it->second.Step(to, std::min(left, .016f), stiff, damp);
+        return more;
     }
     float At(int id, float to) {
         auto [it, fresh] = moves.try_emplace(id);
@@ -525,7 +528,7 @@ class Panel {
         if (IsIconic(window)) { watch.Rest(); return false; }
         double now = Now();
         static thread_local double last = now;
-        float dt = (float)std::clamp(now - last, .001, .034);
+        float dt = (float)std::clamp(now - last, .001, .1);
         last = now;
         bool more = false;
         for (auto& [id, to] : target) more |= Step(id, to, dt, id == 1 ? 380.f : id >= 5000 && id < 7000 ? 520.f : 420.f, id == 1 ? 30.f : 34.f);
@@ -547,6 +550,7 @@ class Panel {
             dirty = false;
             target.clear();
             if (!Draw(draw)) { dirty = true; return true; }
+            drawn = Now() - now;
             // a knob that has only now come to its place begins to move with the next picture
             for (auto& [id, to] : target) if (fabsf(moves[id].x - to) > .002f) more = true;
         }
@@ -558,6 +562,8 @@ class Panel {
     }
     float was = -1;
     bool starts = false;
+    std::atomic<bool> calm = false;  // nothing moves
+    double drawn = 0;  // how long the last picture took
 
     void Gone() {
         leaving = false, was = -1;
@@ -820,7 +826,7 @@ class Panel {
                 if (m.message == WM_QUIT) goto done;
                 TranslateMessage(&m), DispatchMessageW(&m);
             }
-            if (Live()) pace.Wait();
+            if (!(calm = !Live())) pace.Wait();
             else if (IsWindow(window)) MsgWaitForMultipleObjectsEx(0, nullptr, IsIconic(window) ? INFINITE : 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     done:
