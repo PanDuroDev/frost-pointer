@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04 # v1
+        with:
+          blood-version-file: workspace.blood
+      - name: Check
+        run: blood check
+      - name: Test
+        run: blood test frost
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force out, pictures | Out-Null
+          blood build frost_pointer.main -o out/frost-pointer.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood build shots.main -o out/shots.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem out | Format-Table Name, Length
+      - name: Draw the pictures
+        working-directory: pictures
+        run: |
+          ../out/shots.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem *.bmp | ForEach-Object {
+            $b = [Drawing.Image]::FromFile($_.FullName)
+            $b.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $b.Dispose()
+            Remove-Item $_
+          }
+      - name: Try it with a real mouse
+        shell: powershell
+        timeout-minutes: 5
+        run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frost-pointer
+          path: out/frost-pointer.exe

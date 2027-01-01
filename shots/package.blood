@@ -1,0 +1,7 @@
+/// Draws the pointers and the blur into picture files, to look at.
+Package {
+    name: "shots"
+    entry: "shots.main"
+    caps: [.Fs]
+    deps: [Dep { name: "frost" }]
+}

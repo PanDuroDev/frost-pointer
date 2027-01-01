@@ -1,0 +1,5 @@
+/// The pointers, the motion blur and everything that is decided about them. Talks to nothing outside.
+Package {
+    name: "frost"
+    caps: []
+}

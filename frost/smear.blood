@@ -1,0 +1,175 @@
+/// The motion blur: the pointer itself is spread along its path, as in a photo of something that moves.
+namespace frost
+
+/// Buffers that are kept from one picture to the next.
+pub struct Smear {
+    /// The picture being added up, grey and opacity; all zero between two pictures.
+    sum: Vec<f32>
+    /// The finished picture: premultiplied blue, green, red, opacity.
+    out: Vec<u8>
+    /// The pointer moved by quarters of a pixel, 16 times, so that the streak is smooth.
+    moved: Vec<f32>
+    /// Which pointer `moved` was made from.
+    of: i64
+}
+
+/// Where the finished picture belongs, and how long the streak in it is.
+@derive(Copy)
+pub struct Frame { x: i64, y: i64, w: i64, h: i64, reach: f64 }
+
+@derive(Copy)
+priv struct Stamp { even: f64, core: f64, x: i64, y: i64, shift: i64 }
+
+pub fn Smear.new() -> Smear { Smear { sum: [], out: [], moved: [], of: -1 } }
+
+priv fn Smear.take(mut s: Smear, sprite: Sprite, id: i64) {
+    if s.of == id { return }
+    s.of = id
+    let n = sprite.size
+    let m = n + 1
+    s.moved = Vec.filled(16 * m * m * 2, 0.0f32)
+    for v in 0..16u64 {
+        let fx = (v % 4).to_f32() / 4.0
+        let fy = (v / 4).to_f32() / 4.0
+        let base = v * m * m * 2
+        for y in 0..n {
+            for x in 0..n {
+                for k in 0..2u64 {
+                    let c = sprite.pixels[(y * n + x) * 4 + k * 3].to_f32()
+                    let at = base + (y * m + x) * 2 + k
+                    s.moved[at] += c * (1.0 - fx) * (1.0 - fy)
+                    s.moved[at + 2] += c * fx * (1.0 - fy)
+                    s.moved[at + m * 2] += c * (1.0 - fx) * fy
+                    s.moved[at + m * 2 + 2] += c * fx * fy
+                }
+            }
+        }
+    }
+}
+
+/// Spreads `sprite` along `path` (oldest first, not empty) into `s.out`. `ease`: 0 to 1, how much blur there is by now.
+/// `id` tells one sprite from another.
+pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f64) -> Frame {
+    s.take(sprite, id)
+    let size = sprite.size.to_f64()
+    let total: f64 = 0.0
+    for i in 1..path.len() { total += apart(path[i], path[i - 1]) }
+    let reach = streak(total, size) * ease
+    let ahead = reach * 0.16
+    let whole_way = reach + ahead
+    let copies = std.f64.max(1.0, (whole_way / std.f64.max(0.75, size / 36.0)).ceil()).to_u64()
+    let step = whole_way / copies.to_f64()
+
+    // the way it is going
+    let end = path[path.len() - 1]
+    let from = end
+    let back = path.len()
+    while back > 0 && apart(from, end) < 6.0 {
+        back -= 1
+        from = path[back]
+    }
+    let far = apart(from, end)
+    let dx: f64 = if far > 0.5 { (end.x - from.x) / far } else { 0.0 }
+    let dy: f64 = if far > 0.5 { (end.y - from.y) / far } else { 0.0 }
+
+    let stamps: Vec<Stamp> = []
+    let seg = path.len()
+    let walked: f64 = 0.0
+    let evens: f64 = 0.0
+    let cores: f64 = 0.0
+    let near = 1.5 + reach * 0.065
+    for i in 0..=copies {
+        let along = ahead - step * i.to_f64()  // from the front to the back
+        let x = end.x
+        let y = end.y
+        if along >= 0.0 {
+            x += dx * along
+            y += dy * along
+        } else {
+            x = path[0].x
+            y = path[0].y
+            while seg > 1 {
+                let a = path[seg - 1]
+                let b = path[seg - 2]
+                let l = apart(a, b)
+                if walked + l >= -along && l > 0.0 {
+                    let k = (-along - walked) / l
+                    x = a.x + (b.x - a.x) * k
+                    y = a.y + (b.y - a.y) * k
+                    break
+                }
+                walked += l
+                seg -= 1
+            }
+        }
+        let rest: f64 = 1.0
+        if along >= 0.0 && ahead > 0.0 { rest = 1.0 - along / ahead }
+        if along < 0.0 { rest = std.f64.max(0.0, 1.0 + along / reach) }
+        let even = rest * rest * (3.0 - 2.0 * rest) + 0.02
+        let core = std.f64.exp(-along * along / (near * near))  // most of it stays where the pointer is
+        evens += even
+        cores += core
+        let qx = ((x - sprite.hot_x.to_f64()) * 4.0 + 0.5).floor().to_i64()
+        let qy = ((y - sprite.hot_y.to_f64()) * 4.0 + 0.5).floor().to_i64()
+        stamps.push(Stamp { even, core, x: qx >> 2, y: qy >> 2, shift: (qx & 3) + (qy & 3) * 4 })
+    }
+
+    let m = sprite.size.to_i64() + 1
+    let left = stamps[0].x
+    let top = stamps[0].y
+    let right = left
+    let bottom = top
+    for c in stamps {
+        left = std.num.min(left, c.x)
+        top = std.num.min(top, c.y)
+        right = std.num.max(right, c.x)
+        bottom = std.num.max(bottom, c.y)
+    }
+    let w = right + m - left
+    let h = bottom + m - top
+    let pixels = (w * h).to_u64()
+    if s.sum.len() < pixels * 2 {
+        s.sum = Vec.filled(pixels * 2, 0.0f32)
+        s.out = Vec.filled(pixels * 4, 0u8)
+    }
+    let row = m.to_u64() * 2
+    for c in stamps {
+        let share = (c.even / evens * 0.5 + c.core / cores * 0.5).to_f32()
+        let src = c.shift.to_u64() * m.to_u64() * row
+        for y in 0..m.to_u64() {
+            let a = src + y * row
+            let b = ((c.y - top + y.to_i64()) * w + c.x - left).to_u64() * 2
+            for i in 0..row { s.sum[b + i] += s.moved[a + i] * share }
+        }
+    }
+
+    // spread over a long way it would be hardly there: what is thin is made denser, the more the longer it is
+    let dense = 1.0 + whole_way / size * 0.85
+    let times: Vec<f32> = [dense.to_f32()]
+    for i in 1..257u64 {
+        let a = std.f64.min(255.0, i.to_f64())
+        times.push((255.0 * (1.0 - std.f64.pow(1.0 - a / 255.0, dense)) / a).to_f32())
+    }
+    for i in 0..pixels {
+        let a = std.f32.min(255.0, s.sum[i * 2 + 1])
+        let g = s.sum[i * 2]
+        let at = i * 4
+        if a <= 0.0 {
+            s.out[at] = 0
+            s.out[at + 1] = 0
+            s.out[at + 2] = 0
+            s.out[at + 3] = 0
+        } else {
+            let t = a.to_u64()
+            let k = times[t] + (times[t + 1] - times[t]) * (a - t.to_f32())
+            let grey = std.f32.min(255.0, g * k + 0.5).to_u8()
+            s.out[at] = grey
+            s.out[at + 1] = grey
+            s.out[at + 2] = grey
+            s.out[at + 3] = std.f32.min(255.0, a * k + 0.5).to_u8()
+            s.sum[i * 2] = 0.0
+            s.sum[i * 2 + 1] = 0.0
+        }
+    }
+    Frame { x: left, y: top, w, h, reach }
+}

@@ -1,0 +1,17 @@
+Package {
+    name: "frost_pointer"
+    version: "0.1.0"
+    entry: "frost_pointer.main"
+    caps: []
+    windows: Windows { product: "Frost Pointer", description: "Frost Pointer" }
+    deps: [Dep { name: "frost" }]
+    ffi: Ffi {
+        symbols: ["fp_*"]
+        windows: Link {
+            c_sources: ["host.c"]
+            c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-Wall"]
+            libs: ["user32", "gdi32", "shell32", "advapi32", "dwmapi"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

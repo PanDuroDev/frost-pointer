@@ -1,0 +1,138 @@
+# Runs the real program on a real desktop, moves a real mouse and looks at what happens. Only for GitHub's computers.
+param([string]$Exe, [string]$Out)
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'This moves the mouse and takes pictures of the screen; it only runs on GitHub.' }
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @'
+using System;
+using System.Drawing;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class Live {
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type; public int dx, dy, data, flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool icon; public int x, y; public IntPtr mask, color; }
+    [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int type, width, height, stride; public short planes, bpp; public IntPtr bits; }
+    [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int size, flags; public IntPtr cursor; public int x, y; }
+    [DllImport("user32")] static extern uint SendInput(uint n, INPUT[] i, int size);
+    [DllImport("user32")] static extern IntPtr LoadCursorW(IntPtr m, IntPtr id);
+    [DllImport("user32")] static extern bool GetIconInfo(IntPtr c, out ICONINFO i);
+    [DllImport("gdi32")] static extern int GetObjectW(IntPtr h, int n, out BITMAP b);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr h);
+    [DllImport("user32")] static extern bool GetCursorInfo(ref CURSORINFO c);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32")] static extern bool PostMessageW(IntPtr w, int m, IntPtr a, IntPtr b);
+    [DllImport("user32")] static extern int GetSystemMetrics(int i);
+    [DllImport("user32")] static extern bool SetProcessDPIAware();
+    [DllImport("winmm")] static extern int timeBeginPeriod(int ms);
+    static void Send(int flags, double x, double y) {
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        SendInput(1, new[] { new INPUT { dx = (int)(x * 65535 / (w - 1)), dy = (int)(y * 65535 / (h - 1)), flags = flags } }, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void Init() { SetProcessDPIAware(); timeBeginPeriod(1); }
+    public static void Move(double x, double y) { Send(0x8001, x, y); }
+    public static void Button(bool down) { Send(down ? 2 : 4, 0, 0); }
+    // "width x hotspot", and "blank" when nothing of it can be seen
+    public static string Arrow() {
+        ICONINFO i; BITMAP b;
+        if (!GetIconInfo(LoadCursorW(IntPtr.Zero, (IntPtr)32512), out i)) return "none";
+        GetObjectW(i.color != IntPtr.Zero ? i.color : i.mask, Marshal.SizeOf(typeof(BITMAP)), out b);
+        string s = b.width + " hot " + i.x + "," + i.y + (i.color == IntPtr.Zero ? " blank" : "");
+        if (i.color != IntPtr.Zero) DeleteObject(i.color);
+        DeleteObject(i.mask);
+        return s;
+    }
+    public static string OnScreen() {
+        var c = new CURSORINFO(); c.size = Marshal.SizeOf(typeof(CURSORINFO));
+        GetCursorInfo(ref c);
+        return "flags " + c.flags + (c.cursor == LoadCursorW(IntPtr.Zero, (IntPtr)32512) ? " arrow" : " other");
+    }
+    public static bool Blur() { return IsWindowVisible(FindWindowW("FrostPointerBlur", null)); }
+    public static bool Running() { return FindWindowW("FrostPointerHost", null) != IntPtr.Zero; }
+    public static void Close() { PostMessageW(FindWindowW("FrostPointerHost", null), 0x10, IntPtr.Zero, IntPtr.Zero); }
+    public static void Shot(string file) {
+        using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) {
+            using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size);
+            b.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+    // Round and round for some seconds; gives how often the blur was there and how often the pointer was hidden
+    public static string Circle(double seconds, double turns, double r, string shot) {
+        int seen = 0, blank = 0, n = 0; bool taken = shot == null;
+        var w = Stopwatch.StartNew();
+        double cx = GetSystemMetrics(0) / 2.0, cy = GetSystemMetrics(1) / 2.0;
+        while (w.Elapsed.TotalSeconds < seconds) {
+            double a = w.Elapsed.TotalSeconds * turns * 2 * Math.PI;
+            Move(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
+            n++; if (Blur()) seen++; if (Arrow().EndsWith("blank")) blank++;
+            if (!taken && w.Elapsed.TotalSeconds > seconds * .6) { taken = true; Shot(shot); }
+            Thread.Sleep(2);
+        }
+        return (100 * seen / n) + " " + (100 * blank / n);
+    }
+}
+'@
+$bad = 0
+function Check($name, $ok, $detail) {
+    Write-Host ("{0}  {1}  ({2})" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $name, $detail)
+    if (-not $ok) { $script:bad++ }
+}
+function WaitFor($ms, [scriptblock]$what) {
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    while ($t.ElapsedMilliseconds -lt $ms) { if (& $what) { return $t.ElapsedMilliseconds }; Start-Sleep -Milliseconds 5 }
+    return -1
+}
+[Live]::Init()
+New-Item -ItemType Directory -Force $Out | Out-Null
+$form = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 40; Top = 40; Width = 900; Height = 620; BackColor = 'SteelBlue'; TopMost = $true }
+$form.Show(); [Windows.Forms.Application]::DoEvents()
+[Live]::Move(300, 300); Start-Sleep -Milliseconds 300
+$before = [Live]::Arrow()
+Write-Host "before: $before, $([Live]::OnScreen())"
+
+$guard = Start-Process $Exe -PassThru
+$ms = WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before }
+Check 'the program starts and changes the pointer' ($ms -ge 0) "$ms ms, $([Live]::Arrow())"
+Start-Sleep 1
+$ours = [Live]::Arrow()
+$child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | Where-Object Name -eq (Split-Path $Exe -Leaf)
+$p = Get-Process -Id $child.ProcessId
+[Live]::Shot("$Out\rest.png")
+
+$slow = [Live]::Circle(2, .08, 120, $null)
+Check 'moving slowly shows no blur' ([int]($slow -split ' ')[0] -le 2) "blur, hidden: $slow %"
+$c0 = $p.TotalProcessorTime.TotalMilliseconds; $t = [Diagnostics.Stopwatch]::StartNew()
+$fast = [Live]::Circle(3, 2.2, 200, "$Out\fast.png")
+$p.Refresh(); $cpu = 100 * ($p.TotalProcessorTime.TotalMilliseconds - $c0) / $t.ElapsedMilliseconds
+Check 'moving fast shows the blur instead of the pointer' ([int]($fast -split ' ')[0] -ge 80 -and [int]($fast -split ' ')[1] -ge 80) "blur, hidden: $fast %; $([math]::Round($cpu,1)) % of one core"
+$ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -eq $ours }
+Check 'the pointer comes back when it stops' ($ms -ge 0) "$ms ms, $([Live]::Arrow())"
+
+[Live]::Move(300, 300); Start-Sleep -Milliseconds 300
+[Live]::Button($true)
+[void][Live]::Circle(1.2, 2.2, 200, $null)
+$ms = WaitFor 1000 { -not [Live]::Blur() -and [Live]::Arrow() -notmatch 'blank' }
+Start-Sleep -Milliseconds 400
+Check 'it also comes back while the button is still down' ($ms -ge 0 -and [Live]::Arrow() -notmatch 'blank') "$ms ms, $([Live]::Arrow())"
+[Live]::Shot("$Out\held.png")
+[Live]::Button($false)
+$ms = WaitFor 1500 { [Live]::Arrow() -eq $ours }
+Check 'releasing brings the pointer to rest' ($ms -ge 0) "$ms ms"
+
+Start-Sleep 2
+$p.Refresh(); $c0 = $p.TotalProcessorTime.TotalMilliseconds; $h0 = $p.HandleCount
+Start-Sleep 6
+$p.Refresh(); $cpu = 100 * ($p.TotalProcessorTime.TotalMilliseconds - $c0) / 6000
+Check 'it is quiet at rest' ($cpu -lt 2) "$([math]::Round($cpu,2)) % of one core, $([math]::Round($p.WorkingSet64/1MB,1)) MB"
+
+[Live]::Close()
+$ms = WaitFor 5000 { $guard.HasExited }
+Check 'it closes and Windows has its own pointer again' ($ms -ge 0 -and [Live]::Arrow() -eq $before) "$ms ms, $([Live]::Arrow())"
+
+$guard = Start-Process $Exe -PassThru
+[void](WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before })
+Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+$ms = WaitFor 5000 { $guard.HasExited }
+Check 'the pointer also comes back when it is killed' ($ms -ge 0 -and [Live]::Arrow() -eq $before) "$ms ms, $([Live]::Arrow())"
+if ($bad) { Write-Host "$bad failed"; exit 1 }
+Write-Host 'all passed'

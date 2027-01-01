@@ -1,0 +1,176 @@
+/// The program: follows the mouse, shows the blur and gives Windows its pointers.
+namespace frost_pointer
+
+/// What the mouse and the screen are doing; `host.c` fills it in.
+@repr(C) @derive(Copy)
+struct Input {
+    now: f64
+    x: f64
+    y: f64
+    moved_at: f64
+    dpi: f64
+    held: i32
+    presses: i32
+    seen: i32
+    over_panel: i32
+    fullscreen: i32
+    reload: i32
+    quit: i32
+    unused: i32
+}
+
+extern service Host {
+    fn guard() -> i32 = "fp_guard"
+    fn start() -> i32 = "fp_start"
+    fn stop() = "fp_stop"
+    fn poll(mut input: Input) = "fp_poll"
+    fn path(mut out: [frost.Sample]) -> u64 = "fp_path"
+    fn pointer_px() -> i32 = "fp_pointer_px"
+    fn give(id: i32, pixels: [u8], size: i32, hot_x: i32, hot_y: i32) -> i32 = "fp_give"
+    fn blank(id: i32) = "fp_blank"
+    fn replaced(id: i32, size: i32) -> i32 = "fp_replaced"
+    fn tray(pixels: [u8], size: i32) = "fp_tray"
+    fn show(pixels: [u8], x: i32, y: i32, w: i32, h: i32) -> i32 = "fp_show"
+    fn hide() = "fp_hide"
+    fn pace() = "fp_pace"
+    fn rest(ms: i32) = "fp_rest"
+}
+
+/// All pointers at one size.
+struct Pointers { px: i64, up: Vec<frost.Sprite>, down: Vec<frost.Sprite> }
+
+fn paint_all(px: i64) -> Pointers {
+    let up: Vec<frost.Sprite> = []
+    let down: Vec<frost.Sprite> = []
+    for k in 0..frost.KINDS {
+        up.push(frost.still(k, px, 1.0))
+        down.push(frost.still(k, px, frost.PRESSED))
+    }
+    Pointers { px, up, down }
+}
+
+fn give(kind: i64, sprite: frost.Sprite) needs { Host } {
+    let _ = Host.give(frost.shape(kind).id, sprite.pixels, sprite.size.to_i32(), sprite.hot_x.to_i32(), sprite.hot_y.to_i32())
+}
+
+fn give_all(p: Pointers) needs { Host } {
+    for k in 0..frost.KINDS { give(k, p.up[k.to_u64()]) }
+}
+
+fn run() needs { Host } {
+    let pointers = paint_all(Host.pointer_px().to_i64())
+    give_all(pointers)
+    Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0).pixels, 32)
+
+    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, reload: 0, quit: 0, unused: 0 }
+    Host.poll(mut io)
+    let look = frost.Look.new()
+    let spring = frost.Spring { x: 0.0, v: 0.0 }
+    let smear = frost.Smear.new()
+    let samples: Vec<frost.Sample> = Vec.filled(256, frost.Sample { x: 0.0, y: 0.0, t: 0.0 })
+    let path: Vec<frost.Sample> = []
+    let last = io.now
+    let look_at: f64 = 0.0
+    let fast_at: f64 = 0.0
+    let check_at: f64 = 0.0
+    let ease: f64 = 0.0
+    let reach: f64 = 0.0
+    let pressed = false
+    let visible = false
+
+    while io.quit == 0 {
+        let now = io.now
+        if io.reload != 0 {
+            pointers = paint_all(Host.pointer_px().to_i64())
+            give_all(pointers)
+            look = frost.Look.new()
+            smear = frost.Smear.new()
+        }
+        let idle = now - io.moved_at
+
+        // a quick click still goes most of the way in before it comes back
+        if io.presses != 0 {
+            pressed = true
+            last = std.f64.max(last, now - 0.016)
+        }
+        if pressed && io.held == 0 && spring.x > 0.8 { pressed = false }
+        let goal: f64 = if pressed { 1.0 } else { 0.0 }
+        spring.step(now - last, goal)
+        last = now
+        let still = spring.settled(goal)
+        if still { spring = frost.Spring { x: goal, v: 0.0 } }
+
+        // motion blur: it takes the place of the pointer while that moves fast
+        let blurring = false
+        if idle < 0.1 && io.fullscreen == 0 {
+            let have = Host.path(mut samples)
+            let speed = frost.recent(samples.view_of()[0..have], now, frost.SPAN, mut path)
+            let from = 16.0 * io.dpi / 2.54
+            // it comes in gently from a quarter of that speed on
+            let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
+            if !visible {
+                ease = 0.0
+                reach = 0.0
+            }
+            ease += (target - ease) * (if target > ease { 0.6 } else { 0.25 })
+            // once it is there it stays until the pointer has come together again
+            let fast = if visible { reach > 0.8 } else { speed > from * 0.35 }
+            if fast { fast_at = now }
+            if path.len() > 1 && now - fast_at < 0.03 && look.current >= 0 && io.seen > 0 && io.over_panel == 0 {
+                frost.aim(mut path, io.x, io.y, now)
+                let k = look.current.to_u64()
+                let down = spring.x > 0.5
+                let id = look.current * 2 + (if down { 1 } else { 0 })
+                let frame = if down { smear.draw(pointers.down[k], id, path, ease) } else { smear.draw(pointers.up[k], id, path, ease) }
+                reach = frame.reach
+                blurring = Host.show(smear.out, frame.x.to_i32(), frame.y.to_i32(), frame.w.to_i32(), frame.h.to_i32()) != 0
+            }
+        }
+
+        // look at the pointer often only while it is being used
+        let used = idle < 0.25
+        let moving = false
+        if now >= look_at || !still || blurring || visible {
+            let seen: i64 = if io.seen < 0 { frost.ABSENT } else { frost.kind_of(io.seen) }
+            let turn = look.step(now, seen, spring.x, blurring)
+            if turn.restore >= 0 { give(turn.restore, pointers.up[turn.restore.to_u64()]) }
+            match turn.act {
+                .Keep => ()
+                .Rest => give(look.current, pointers.up[look.current.to_u64()])
+                .Blank => Host.blank(frost.shape(look.current).id)
+                .Show { from, to } => {
+                    let px = pointers.px
+                    give(look.current, frost.compose(px * 2, px, px, px, [from, to], now / 0.8 % 1.0))
+                }
+            }
+            moving = turn.moving
+            look_at = if moving { 0.0 } else { now + (if used { 0.006 } else { 0.08 }) }
+        }
+        if !blurring && visible { Host.hide() }
+        visible = blurring
+
+        if used && now >= check_at && look.settled {
+            check_at = now + 2.0
+            let other = if look.current == frost.ARROW_KIND { 4i64 } else { frost.ARROW_KIND }
+            if Host.replaced(frost.shape(other).id, pointers.px.to_i32()) != 0 {
+                give_all(pointers)
+                look = frost.Look.new()
+            }
+        }
+        if moving || blurring || !still {
+            Host.pace()
+        } else {
+            Host.rest(if used { 7 } else if idle < 10.0 { 80 } else { 160 })
+        }
+        Host.poll(mut io)
+    }
+}
+
+pub fn main() {
+    provide { Host } {
+        if Host.guard() == 0 {
+            if Host.start() != 0 { run() }
+            Host.stop()
+        }
+    }
+}

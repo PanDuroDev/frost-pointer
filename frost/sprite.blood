@@ -1,0 +1,142 @@
+/// Paints the pointers into pictures. Every pixel is shaded by how far it is from the outline, so the
+/// edges are smooth at every size.
+namespace frost
+
+/// A picture of a pointer: premultiplied blue, green, red and opacity, one byte each.
+pub struct Sprite { size: u64, hot_x: i64, hot_y: i64, pixels: Vec<u8> }
+
+/// One shape in a picture. `kind` -1 is nothing.
+@derive(Copy)
+pub struct Layer { kind: i64, scale: f64, alpha: f64 }
+
+/// Grey and opacity, one of each for every pixel; grey is premultiplied.
+priv struct Plane { size: i64, grey: Vec<f64>, alpha: Vec<f64> }
+
+priv fn Plane.new(size: i64) -> Plane {
+    let n = (size * size).to_u64()
+    Plane { size, grey: Vec.filled(n, 0.0f64), alpha: Vec.filled(n, 0.0f64) }
+}
+
+/// How far (x, y) is from the outline; below zero inside a filled shape.
+pub fn distance(item: Item, x: f64, y: f64) -> f64 {
+    let best: f64 = 1.0e12
+    let wind: i64 = 0
+    for g in item.segs {
+        let dx = g.bx - g.ax
+        let dy = g.by - g.ay
+        let l = dx * dx + dy * dy
+        let t: f64 = 0.0
+        if l > 0.0 { t = std.f64.clamp(((x - g.ax) * dx + (y - g.ay) * dy) / l, 0.0, 1.0) }
+        let ox = g.ax + dx * t - x
+        let oy = g.ay + dy * t - y
+        best = std.f64.min(best, ox * ox + oy * oy)
+        if item.filled && (g.ay <= y) != (g.by <= y) {
+            if g.ax + (y - g.ay) / dy * dx > x {
+                if dy > 0.0 { wind += 1 } else { wind -= 1 }
+            }
+        }
+    }
+    if wind != 0 { -best.sqrt() } else { best.sqrt() }
+}
+
+/// Paints one thing. (`left`, `top`) is where the 64 x 64 square begins and `scale` its pixels per unit.
+priv fn paint(mut p: Plane, item: Item, left: f64, top: f64, scale: f64) {
+    let x0: f64 = 1.0e9
+    let y0: f64 = 1.0e9
+    let x1: f64 = -1.0e9
+    let y1: f64 = -1.0e9
+    for g in item.segs {
+        x0 = std.f64.min(x0, std.f64.min(g.ax, g.bx))
+        y0 = std.f64.min(y0, std.f64.min(g.ay, g.by))
+        x1 = std.f64.max(x1, std.f64.max(g.ax, g.bx))
+        y1 = std.f64.max(y1, std.f64.max(g.ay, g.by))
+    }
+    let last = p.size.to_f64()
+    let from_x = std.f64.clamp(left + (x0 - item.grow) * scale - 1.0, 0.0, last).to_i64()
+    let from_y = std.f64.clamp(top + (y0 - item.grow) * scale - 1.0, 0.0, last).to_i64()
+    let to_x = std.f64.clamp(left + (x1 + item.grow) * scale + 2.0, 0.0, last).to_i64()
+    let to_y = std.f64.clamp(top + (y1 + item.grow) * scale + 2.0, 0.0, last).to_i64()
+    let ink: f64 = if item.white { 1.0 } else { 0.0 }
+    for y in from_y..to_y {
+        for x in from_x..to_x {
+            let d = distance(item, (x.to_f64() + 0.5 - left) / scale, (y.to_f64() + 0.5 - top) / scale)
+            let cover = std.f64.clamp(0.5 + (item.grow - d) * scale, 0.0, 1.0)
+            if cover > 0.0 {
+                let i = (y * p.size + x).to_u64()
+                p.grey[i] = p.grey[i] * (1.0 - cover) + ink * cover
+                p.alpha[i] = p.alpha[i] * (1.0 - cover) + cover
+            }
+        }
+    }
+}
+
+/// A soft shadow below the picture, `r` pixels wide and as many further down.
+priv fn shadow(mut pixels: Vec<u8>, n: i64, r: i64) {
+    let a: Vec<i64> = []
+    for i in 0..(n * n).to_u64() { a.push(pixels[i * 4 + 3].to_i64()) }
+    let b: Vec<i64> = Vec.filled((n * n).to_u64(), 0i64)
+    for pass in 0..4u64 {
+        let step = if pass % 2 == 1 { n } else { 1 }
+        let line = if pass % 2 == 1 { 1 } else { n }
+        for j in 0..n {
+            let base = j * line
+            let sum: i64 = 0
+            for i in 0..r { sum += a[(base + i * step).to_u64()] }
+            for i in 0..n {
+                if i + r < n { sum += a[(base + (i + r) * step).to_u64()] }
+                if i - r - 1 >= 0 { sum -= a[(base + (i - r - 1) * step).to_u64()] }
+                b[(base + i * step).to_u64()] = sum / (2 * r + 1)
+            }
+        }
+        for i in 0..a.len() { a[i] = b[i] }
+    }
+    for y in r..n {
+        for x in 0..n {
+            let at = ((y * n + x) * 4 + 3).to_u64()
+            let old = pixels[at].to_i64()
+            let more = (255 - old) * a[((y - r) * n + x).to_u64()] * 38 / 25500
+            pixels[at] = std.num.min(255i64, old + more).to_u8()
+        }
+    }
+}
+
+priv fn whole(v: f64) -> u8 { std.f64.clamp(v * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+
+/// Paints layers so that their clicking points lie on (`hot_x`, `hot_y`). `px`: the size of the 64 x 64 square.
+pub fn compose(size: i64, hot_x: i64, hot_y: i64, px: i64, layers: [Layer], turn: f64) -> Sprite {
+    let all = Plane.new(size)
+    let unit = px.to_f64() / 64.0
+    for l in layers {
+        if l.kind >= 0 && l.alpha > 0.01 {
+            let s = shape(l.kind)
+            let one = Plane.new(size)
+            // the clicking point is rounded to whole pixels, and the art with it
+            let left = hot_x.to_f64() - (s.hot_x * unit).floor() * l.scale
+            let top = hot_y.to_f64() - (s.hot_y * unit).floor() * l.scale
+            for item in art(l.kind, turn) { paint(mut one, item, left, top, unit * l.scale) }
+            for i in 0..one.grey.len() {
+                let keep = 1.0 - one.alpha[i] * l.alpha
+                all.grey[i] = all.grey[i] * keep + one.grey[i] * l.alpha
+                all.alpha[i] = all.alpha[i] * keep + one.alpha[i] * l.alpha
+            }
+        }
+    }
+    let pixels: Vec<u8> = []
+    for i in 0..all.grey.len() {
+        let g = whole(all.grey[i])
+        pixels.push(g)
+        pixels.push(g)
+        pixels.push(g)
+        pixels.push(whole(all.alpha[i]))
+    }
+    let soft = std.num.max(1i64, (px.to_f64() / 40.0).round().to_i64())
+    shadow(mut pixels, size, soft)
+    Sprite { size: size.to_u64(), hot_x, hot_y, pixels }
+}
+
+/// A pointer at rest, `scale` 1, or a pressed one, which is a little smaller.
+pub fn still(kind: i64, px: i64, scale: f64) -> Sprite {
+    let s = shape(kind)
+    let unit = px.to_f64() / 64.0
+    compose(px, (s.hot_x * unit).to_i64(), (s.hot_y * unit).to_i64(), px, [Layer { kind, scale, alpha: 1.0 }], 0.0)
+}

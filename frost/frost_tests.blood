@@ -1,0 +1,156 @@
+namespace frost
+
+priv fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+
+priv fn alpha(s: Sprite, x: u64, y: u64) -> u8 { s.pixels[(y * s.size + x) * 4 + 3] }
+priv fn grey(s: Sprite, x: u64, y: u64) -> u8 { s.pixels[(y * s.size + x) * 4] }
+
+/// A straight movement of `speed` pixels per second to the right, 1000 samples per second, ending at 1000, 500 at `now`.
+priv fn run_right(speed: f64, now: f64) -> Vec<Sample> {
+    let out: Vec<Sample> = []
+    for i in 0..100u64 {
+        let ago = (99 - i).to_f64() / 1000.0
+        out.push(Sample { x: 1000.0 - speed * ago, y: 500.0, t: now - ago })
+    }
+    out
+}
+
+test "a path is read piece by piece" {
+    let p = outline("M1 2 L-3.5 4 Z")
+    assert p.len() == 2
+    assert near(p[0].bx, -3.5, 1.0e-9) && near(p[0].by, 4.0, 1.0e-9)
+    assert near(p[1].bx, 1.0, 1.0e-9) && near(p[1].by, 2.0, 1.0e-9)
+}
+
+test "an arc ends where it should and stays round" {
+    let p = outline("M0 0 A5 5 0 0 1 10 0")
+    let last = p[p.len() - 1]
+    assert near(last.bx, 10.0, 1.0e-6) && near(last.by, 0.0, 1.0e-6)
+    for g in p {
+        let dx = g.bx - 5.0
+        assert near((dx * dx + g.by * g.by).sqrt(), 5.0, 1.0e-6)
+        assert g.by <= 1.0e-6  // over the top, as SVG does it
+    }
+}
+
+test "the distance is negative inside" {
+    let disc = Item { segs: circle(32.0, 32.0, 10.0), filled: true, grow: 0.0, white: true }
+    assert near(distance(disc, 32.0, 32.0), -10.0, 0.1)
+    assert near(distance(disc, 52.0, 32.0), 10.0, 0.1)
+}
+
+test "the arrow is black with a white edge" {
+    let s = still(ARROW_KIND, 128, 1.0)
+    assert s.size == 128
+    assert alpha(s, 50, 50) == 255 && grey(s, 50, 50) == 0
+    assert alpha(s, 15, 50) == 255 && grey(s, 15, 50) > 200
+    assert alpha(s, 120, 10) == 0
+}
+
+test "every pointer is there and its colours never exceed its opacity" {
+    for k in 0..KINDS {
+        let s = still(k, 27, 1.0)
+        let most: u8 = 0
+        for i in 0..s.size * s.size {
+            assert s.pixels[i * 4] <= s.pixels[i * 4 + 3]
+            most = std.num.max(most, s.pixels[i * 4 + 3])
+        }
+        assert most == 255
+        assert kind_of(shape(k).id) == k
+    }
+    assert kind_of(1) == FOREIGN
+}
+
+test "the spring comes to rest" {
+    let s = Spring { x: 0.0, v: 0.0 }
+    for _ in 0..60u64 { s.step(1.0 / 60.0, 1.0) }
+    assert s.settled(1.0)
+    for _ in 0..90u64 { s.step(1.0 / 60.0, 0.0) }
+    assert s.settled(0.0)
+}
+
+test "faster is always longer, up to a limit" {
+    let last: f64 = 0.0
+    for i in 1..30u64 {
+        let now = streak(i.to_f64() * 20.0, 27.0)
+        assert now > last && now < 27.0 * 5.5
+        last = now
+    }
+}
+
+test "the speed is measured and the path covers the span" {
+    let samples = run_right(2000.0, 10.0)
+    let path: Vec<Sample> = []
+    let speed = recent(samples, 10.0, SPAN, mut path)
+    assert near(speed, 2000.0, 110.0)
+    assert near(path[0].t, 10.0 - SPAN, 1.1e-3)
+    assert near(path[path.len() - 1].x, 1000.0, 1.0e-6)
+}
+
+test "a steady movement is carried on, a pointer that stands is not" {
+    let path: Vec<Sample> = []
+    let _ = recent(run_right(2000.0, 10.0), 10.0, SPAN, mut path)
+    aim(mut path, 1000.0, 500.0, 10.0)
+    let ahead = path[path.len() - 1].x - 1000.0
+    assert ahead > 5.0 && ahead < 30.0
+    let _ = recent(run_right(2000.0, 10.0), 10.012, SPAN, mut path)
+    aim(mut path, 1000.0, 500.0, 10.012)
+    assert near(path[path.len() - 1].x, 1000.0, 1.0e-6)
+}
+
+test "the streak lies behind the pointer and the buffers are clean again" {
+    let sprite = still(ARROW_KIND, 27, 1.0)
+    let smear = Smear.new()
+    let path: Vec<Sample> = []
+    let _ = recent(run_right(4000.0, 10.0), 10.0, SPAN, mut path)
+    let f = smear.draw(sprite, 0, path, 1.0)
+    assert f.reach > 60.0 && f.reach < 27.0 * 5.5
+    let behind: u64 = 0
+    let before: u64 = 0
+    for y in 0..f.h {
+        for x in 0..f.w {
+            let a = smear.out[((y * f.w + x) * 4 + 3).to_u64()].to_u64()
+            if f.x + x < 1000 { behind += a } else { before += a }
+        }
+    }
+    assert behind > before
+    for v in smear.sum { assert v == 0.0 }
+}
+
+test "without ease the blur is just the pointer" {
+    let sprite = still(ARROW_KIND, 27, 1.0)
+    let smear = Smear.new()
+    let f = smear.draw(sprite, 0, [Sample { x: 100.0, y: 100.0, t: 1.0 }], 0.0)
+    assert f.x == 100 - sprite.hot_x && f.y == 100 - sprite.hot_y
+    for y in 0..27u64 {
+        for x in 0..27u64 {
+            let a = smear.out[(y * f.w.to_u64() + x) * 4 + 3].to_i64()
+            assert (a - alpha(sprite, x, y).to_i64()).abs() <= 1
+        }
+    }
+}
+
+test "the pointer comes back when it is held still after a fast movement" {
+    let l = Look.new()
+    let _ = l.step(0.0, 0, 0.0, false)
+    let _ = l.step(1.0, 0, 1.0, false)
+    assert l.step(1.1, 0, 1.0, true).act is .Blank
+    assert l.step(1.2, 0, 1.0, true).act is .Keep
+    // the button is still down and the press has not changed
+    assert l.step(1.3, 0, 1.0, false).act is .Show { .. }
+}
+
+test "a pointer that was hidden is never left invisible" {
+    let l = Look.new()
+    let _ = l.step(0.0, 0, 0.0, false)
+    let _ = l.step(1.0, 0, 0.0, true)
+    assert l.step(1.1, ABSENT, 0.0, false).restore == 0
+    let m = Look.new()
+    let _ = m.step(0.0, 0, 0.0, false)
+    let _ = m.step(1.0, 0, 0.0, true)
+    assert m.step(1.1, 4, 0.0, true).restore == 0
+    let n = Look.new()
+    let _ = n.step(0.0, 0, 0.0, false)
+    let _ = n.step(1.0, 0, 0.0, true)
+    assert n.step(1.1, 0, 0.0, false).act is .Rest
+}

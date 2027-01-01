@@ -1,0 +1,161 @@
+/// Reads the path text of the pointer shapes (the `d` of an SVG path) into short straight pieces.
+namespace frost
+
+/// One straight piece of an outline.
+@derive(Copy)
+pub struct Seg { ax: f64, ay: f64, bx: f64, by: f64 }
+
+/// Skips blanks, then reads one number such as `-12.5`.
+priv fn number(src: [u8], mut at: u64) -> f64 {
+    while at < src.len() && (src[at] == ' ' || src[at] == ',') { at += 1 }
+    let negative = at < src.len() && src[at] == '-'
+    if negative { at += 1 }
+    let value: f64 = 0.0
+    while at < src.len() && src[at] >= '0' && src[at] <= '9' {
+        value = value * 10.0 + (src[at] - '0').to_f64()
+        at += 1
+    }
+    if at < src.len() && src[at] == '.' {
+        at += 1
+        let unit: f64 = 0.1
+        while at < src.len() && src[at] >= '0' && src[at] <= '9' {
+            value += (src[at] - '0').to_f64() * unit
+            unit /= 10.0
+            at += 1
+        }
+    }
+    if negative { -value } else { value }
+}
+
+priv fn add_curve(mut out: Vec<Seg>, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+    let steps: u64 = 10
+    let px = x0
+    let py = y0
+    for i in 1..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        let a = u * u * u
+        let b = 3.0 * u * u * t
+        let c = 3.0 * u * t * t
+        let d = t * t * t
+        let x = a * x0 + b * x1 + c * x2 + d * x3
+        let y = a * y0 + b * y1 + c * y2 + d * y3
+        out.push(Seg { ax: px, ay: py, bx: x, by: y })
+        px = x
+        py = y
+    }
+}
+
+/// A round arc from one point to another, as SVG's `A r r 0 large sweep x y`.
+priv fn add_arc(mut out: Vec<Seg>, x0: f64, y0: f64, radius: f64, large: bool, sweep: bool, x1: f64, y1: f64) {
+    let dx = (x0 - x1) / 2.0
+    let dy = (y0 - y1) / 2.0
+    let half = dx * dx + dy * dy
+    if half <= 0.0 { return }
+    let r = std.f64.max(radius, half.sqrt())
+    let k = (std.f64.max(0.0, r * r - half) / half).sqrt()
+    if large == sweep { k = -k }
+    let cx = k * dy + (x0 + x1) / 2.0
+    let cy = (x0 - x1) / -2.0 * k + (y0 + y1) / 2.0
+    let from = std.f64.atan2(y0 - cy, x0 - cx)
+    let turn = std.f64.atan2(y1 - cy, x1 - cx) - from
+    if sweep && turn < 0.0 { turn += std.f64.TAU }
+    if !sweep && turn > 0.0 { turn -= std.f64.TAU }
+    let steps = std.f64.max(4.0, (turn.abs() / 0.16).ceil()).to_u64()
+    let px = x0
+    let py = y0
+    for i in 1..=steps {
+        let a = from + turn * i.to_f64() / steps.to_f64()
+        let x = cx + r * a.cos()
+        let y = cy + r * a.sin()
+        out.push(Seg { ax: px, ay: py, bx: x, by: y })
+        px = x
+        py = y
+    }
+}
+
+/// Reads `M`, `L`, `C`, `A` (round, not turned) and `Z`, all with absolute places.
+pub fn outline(d: str) -> Vec<Seg> {
+    let src: [u8] = d
+    let out: Vec<Seg> = []
+    let at: u64 = 0
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let first_x: f64 = 0.0
+    let first_y: f64 = 0.0
+    while at < src.len() {
+        let command = src[at]
+        at += 1
+        if command == 'M' {
+            x = number(src, mut at)
+            y = number(src, mut at)
+            first_x = x
+            first_y = y
+        } else if command == 'L' {
+            let to_x = number(src, mut at)
+            let to_y = number(src, mut at)
+            out.push(Seg { ax: x, ay: y, bx: to_x, by: to_y })
+            x = to_x
+            y = to_y
+        } else if command == 'C' {
+            let x1 = number(src, mut at)
+            let y1 = number(src, mut at)
+            let x2 = number(src, mut at)
+            let y2 = number(src, mut at)
+            let to_x = number(src, mut at)
+            let to_y = number(src, mut at)
+            add_curve(mut out, x, y, x1, y1, x2, y2, to_x, to_y)
+            x = to_x
+            y = to_y
+        } else if command == 'A' {
+            let r = number(src, mut at)
+            let _ = number(src, mut at)
+            let _ = number(src, mut at)
+            let large = number(src, mut at) > 0.5
+            let sweep = number(src, mut at) > 0.5
+            let to_x = number(src, mut at)
+            let to_y = number(src, mut at)
+            add_arc(mut out, x, y, r, large, sweep, to_x, to_y)
+            x = to_x
+            y = to_y
+        } else if command == 'Z' {
+            out.push(Seg { ax: x, ay: y, bx: first_x, by: first_y })
+            x = first_x
+            y = first_y
+        }
+    }
+    out
+}
+
+/// A whole circle.
+pub fn circle(x: f64, y: f64, r: f64) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    add_arc(mut out, x - r, y, r, false, true, x + r, y)
+    add_arc(mut out, x + r, y, r, false, true, x - r, y)
+    out
+}
+
+/// Turns the pieces by `degrees` around the middle of the 64 x 64 square.
+pub fn turned(segs: [Seg], degrees: f64) -> Vec<Seg> {
+    let a = degrees * std.f64.PI / 180.0
+    let c = a.cos()
+    let s = a.sin()
+    let out: Vec<Seg> = []
+    for g in segs {
+        let ax = g.ax - 32.0
+        let ay = g.ay - 32.0
+        let bx = g.bx - 32.0
+        let by = g.by - 32.0
+        out.push(Seg { ax: 32.0 + ax * c - ay * s, ay: 32.0 + ax * s + ay * c, bx: 32.0 + bx * c - by * s, by: 32.0 + bx * s + by * c })
+    }
+    out
+}
+
+/// Shrinks the pieces towards the point (`x`, `y`).
+pub fn scaled(segs: [Seg], x: f64, y: f64, by: f64) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    for g in segs {
+        out.push(Seg { ax: x + (g.ax - x) * by, ay: y + (g.ay - y) * by, bx: x + (g.bx - x) * by, by: y + (g.by - y) * by })
+    }
+    out
+}
