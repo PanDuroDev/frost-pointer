@@ -1,6 +1,6 @@
 #pragma once
-// The settings: a window of two layers of liquid glass. The body lets through what lies behind the window; on it float the side
-// bar, the knobs and the chosen pieces, and they bend what is drawn on the body below them.
+// The settings: a plain page with a side bar and cards, and on it a layer of liquid glass for what is pressed and pulled: buttons, the
+// knobs of switches and bars, and the lens in which a choice travels. At rest the glass is still and hides nothing
 
 static constexpr WCHAR kPanelClass[] = L"FrostPointerPanel";
 static constexpr WCHAR kHome[] = L"https://github.com/PanDuroDev/frost-pointer";
@@ -136,8 +136,8 @@ static const std::vector<Page>& Pages() {
                 {kToggle, L"skipFullscreen", L"يتوقف في الألعاب وملء الشاشة", L"No effects in full screen apps", nullptr, nullptr, 1}}},
             {L"اللغة والزجاج", L"Language and glass", {
                 {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
-                {kPick, L"theme", L"لون الزجاج", L"Glass", L"لكل نوافذ البرنامج", L"Everywhere in the program", 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
-                {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
+                {kPick, L"theme", L"لون الزجاج", L"Glass", L"وألوان هذه النافذة", L"And the colors of this window", 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
+                {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", L"للقائمة الدائرية والنافذة العائمة", L"Ring and floating window", 30, 0, 100, 5, L"%"}}},
             {L"التحديثات", L"Updates", {
                 {kButton, L"update", L"تحديث البرنامج", L"Updates", L" ", L" ", 0, 0, 0, 1, L"", {{L"تحقق", L"Check", 0}}},
                 {kToggle, L"autoUpdate", L"تحديث تلقائي عند التشغيل", L"Update by itself at startup", L"يثبّت النسخة الجديدة ويعيد تشغيل البرنامج", L"Installs the new version and restarts the program"}}},
@@ -259,9 +259,7 @@ class Panel {
     Easel below, above;
     Liquid body, lens, tabs;
     Shine shine;
-    Sight sight;
-    Watcher watch;
-    std::vector<BYTE> behind, inkBelow, inkAbove, first, seen, second, got;
+    std::vector<BYTE> behind, inkBelow, inkAbove, first, seen, second;
     std::vector<Drop> low, high;
     std::vector<Spot> spots;
     std::map<std::wstring, int> values;
@@ -299,8 +297,8 @@ class Panel {
         int want = Setting(L"theme", 0);
         if (!want) RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
         dark = want ? want == 2 : !light;
-        float clear = std::clamp(Setting(L"clear", 30), 0, 100) / 100.f;
-        c = dark ? Colors{0x26262B, 0xFFFFFF, 0xA9A9B2, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, .85f - .5f * clear, .055f, .06f, .17f} : Colors{0xFFFFFF, 0x1B1B1F, 0x6A6A73, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF, .8f - .5f * clear, .45f, .055f, .13f};
+        // A page to read is plain: its background, the side bar and the cards let nothing through. Glass is for what is pressed and pulled
+        c = dark ? Colors{0x161618, 0xFFFFFF, 0x9A9AA3, 0x232327, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 1, 1, .07f, .17f} : Colors{0xF4F4F7, 0x1B1B1F, 0x6A6A73, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF, 1, 1, .07f, .13f};
     }
 
     // Everything is measured from the left end and mirrored for Arabic
@@ -391,7 +389,7 @@ class Panel {
 
     void Side() {
         float h = H - 2 * kIn, x = X(kIn, kSide);
-        high.push_back(Piece(x, kIn, kSide, h, 18, dark ? 0x333338 : 0xFFFFFF, dark ? .3f : .35f));
+        below.dc->FillRoundedRectangle({{x, kIn, x + kSide, kIn + h}, 18, 18}, below.Ink(dark ? 0x202024 : 0xE9E9EE));
         // the three buttons
         static constexpr UINT32 kLights[] = {0xFF5F57, 0xFEBC2E, 0x28C840};
         bool near_ = hover >= kShut && hover <= kZoom;
@@ -585,7 +583,7 @@ class Panel {
                         float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + kPress, pressed == id ? 1.f : 0.f), on = Over(id) || pressed == id ? 1.f : 0.f, over = At(id + kOver, on), tall = At(id + kOverHigh, on), z = Shown(mid - 14, 28), gx = id == pulling ? pullX.x : 0, gy = id == pulling ? pullY.x : 0;
                         if (z > .05f) {
                             float gw_ = bw / 2 + 2.2f * over + 2.5f * press + fabsf(gx) * .25f, gh_ = (14 + 1.4f * tall + 1.1f * press + fabsf(gy) * .25f) * z;
-                            high.push_back(Piece(bx + bw / 2 + gx - gw_, mid + gy - gh_, 2 * gw_, 2 * gh_, gh_, red || sure ? 0xFF453A : 0xFFFFFF, red || sure ? .84f : dark ? .13f : .5f));
+                            high.push_back(Piece(bx + bw / 2 + gx - gw_, mid + gy - gh_, 2 * gw_, 2 * gh_, gh_, red || sure ? 0xFF453A : dark ? 0x56565F : 0xC2C2CA, .84f));  // on a plain page clear glass has nothing to bend: it has a colour of its own
                         }
                         bx += gx;
                         if (r.kind == kBinding) {
@@ -643,8 +641,9 @@ class Panel {
         if (section) DeleteObject(section); else old = was;
         section = next, bits = fresh, gw = w, gh = h;
         size_t n = (size_t)w * h * 4;
-        for (auto* v : {&behind, &inkBelow, &inkAbove, &first, &seen, &second}) v->assign(n, 0);
+        for (auto* v : {&behind, &inkBelow, &inkAbove, &first, &seen, &second, &under}) v->assign(n, 0);
         signs.clear(), shapes.clear();
+        laid = false;
         return true;
     }
 
@@ -665,7 +664,7 @@ class Panel {
             low.push_back(Piece(0, 0, W, H, 26, c.body, c.bodyAlpha));
             Main();
             Side();
-            if (high.size() > 64) high.erase(high.begin(), high.end() - 64);  // the side bar is the last
+            if (high.size() > 64) high.erase(high.begin(), high.end() - 64);
             bool a = below.End(inkBelow.data()), b = above.End(inkAbove.data());
             inked = Now() - began;
             if (!a || !b) { signs.clear(), shapes.clear(); return false; }
@@ -673,15 +672,19 @@ class Panel {
         if (!body.Ready(gw, gh) || !lens.Ready(gw, gh)) return false;
         // what is written is only sent when it has been written anew
         size_t n = (size_t)gw * gh * 4;
-        body.Behind(behind.data());
-        if (!body.Draw(low, shapesToo ? inkBelow.data() : nullptr, scale, 3, 0, 0, 1, first.data())) return false;
-        // what the upper layer sees: the lower one, on the screen behind it
-        for (size_t i = 0; i < n; i += 4) {
-            unsigned keep = 255 - first[i + 3];
-            for (int k = 0; k < 3; k++) seen[i + k] = (BYTE)std::min(255u, first[i + k] + behind[i + k] * keep / 255);
-            seen[i + 3] = 255;
+        if (shapesToo || !laid) {
+            laid = false;
+            std::fill_n((DWORD*)behind.data(), n / 4, 0xFF000000 | c.body);
+            body.Behind(behind.data());
+            if (!body.Draw(low, shapesToo ? inkBelow.data() : nullptr, scale, 3, 0, 0, 1, first.data())) return false;
+            for (size_t i = 0; i < n; i += 4) {
+                unsigned keep = 255 - first[i + 3];
+                for (int k = 0; k < 3; k++) seen[i + k] = (BYTE)std::min(255u, first[i + k] + behind[i + k] * keep / 255);
+                seen[i + 3] = 255;
+            }
+            lens.Behind(seen.data());
+            laid = true;
         }
-        lens.Behind(seen.data());
         if (!lens.Draw(high, shapesToo ? inkAbove.data() : nullptr, scale, 2.2f, 0, 0, 1, second.data())) return false;
         for (size_t i = 0; i < n; i++) {
             unsigned keep = 255 - second[i | 3];
@@ -691,6 +694,9 @@ class Panel {
     }
 
     // The choice in the side bar on its way to another page: a lens above all the rest, which is only there while it moves
+    bool laid = false;  // the page is drawn, and only the glass on it changes
+    std::vector<BYTE> under;
+
     bool Travel() {
         if (!tabs.Ready(gw, gh)) return false;
         float up = travel, hw = kSide / 2 - 8 + 5 * up, hh = pillH + 5 * up;
@@ -699,9 +705,9 @@ class Panel {
         auto at = [&](float v) { return (LONG)((M + v) * scale); };
         RECT all{0, 0, gw, gh}, part{at(pillX - hw - 30), at(pillY - hh - 30), at(pillX + hw + 30), at(pillY + hh + 30)};
         IntersectRect(&part, &part, &all);
-        for (size_t i = 0, n = (size_t)gw * gh * 4; i < n; i++) seen[i] = (i & 3) == 3 ? 255 : (BYTE)std::min(255u, bits[i] + behind[i] * (255u - bits[i | 3]) / 255);
+        for (size_t i = 0, n = (size_t)gw * gh * 4; i < n; i++) under[i] = (i & 3) == 3 ? 255 : (BYTE)std::min(255u, bits[i] + behind[i] * (255u - bits[i | 3]) / 255);
         tabs.light = lens.light;
-        tabs.Behind(seen.data());
+        tabs.Behind(under.data());
         if (!tabs.Draw(one, nullptr, scale, 2.2f, 0, 0, std::min(1.f, up * 4), second.data(), &part)) return false;
         for (LONG y = part.top; y < part.bottom; y++)
             for (size_t i = ((size_t)y * gw + part.left) * 4, end = ((size_t)y * gw + part.right) * 4; i < end; i++) {
@@ -728,7 +734,7 @@ class Panel {
 
     // True while something moves
     bool Live() {
-        if (IsIconic(window)) { watch.Rest(); return false; }
+        if (IsIconic(window)) return false;
         double now = Now();
         static thread_local double last = now;
         float dt = (float)std::clamp(now - last, .001, .5);
@@ -754,7 +760,7 @@ class Panel {
             bool a = pullX.Pulled(pulls ? Give((hand.x - pullFrom.x) / scale, 9) : 0, pulls, step), b = pullY.Pulled(pulls ? Give((hand.y - pullFrom.y) / scale, 9) : 0, pulls, step);
             if (left <= .016f) more |= a || b;
         }
-        bool gleams = shine.Aim(hover || pressed || inside, px, py, dt) | shine.Step(lens.light, dt) | (sight.Known() && sight.Step(body.light, dark ? 2 : 1, dt));
+        bool gleams = shine.Aim(hover || pressed || inside, px, py, dt) | shine.Step(lens.light, dt);
         for (auto* l : {&body.light, &lens.light}) l->aimX = lens.light.aimX, l->aimY = lens.light.aimY, l->aim = lens.light.aim, l->tone = dark ? 0.f : 1.f, l->amount = GlassAmount();
         lens.light.floats = 0;
         goal = std::clamp(goal, 0.f, std::max(0.f, whole));
@@ -768,16 +774,10 @@ class Panel {
         float there = leaving ? 1 - Smooth((now - leftAt) / .13) : Smooth((now - openedAt) / .2);
         bool fades = there < 1;
         POINT corner = Corner();
-        if (Canvas()) watch.Ask(corner, gw, true, gh);
-        bool fresh = watch.Take(got) && got.size() == behind.size();
-        if (fresh) behind.swap(got);
-        if (fresh || !sight.Known()) {
-            sight.Read(behind.data(), gw, gh, {(LONG)(M * scale), (LONG)(M * scale), gw - (LONG)(M * scale), gh - (LONG)(M * scale)});
-            if (!sight.Known()) sight.Step(body.light, dark ? 2 : 1, 0);
-        }
+        bool sized = Canvas();
         bool draw = dirty || more;
-        if (!draw && !fresh && !fades && !gleams && there == was) return false;
-        if (draw || fresh || gleams || behind.empty()) {
+        if (!sized || (!draw && !fades && !gleams && there == was)) return false;
+        if (draw || gleams) {
             dirty = false;
             target.clear();
             if (!Draw(draw)) { dirty = true; return true; }
@@ -789,7 +789,7 @@ class Panel {
         was = there;
         if (!IsWindowVisible(glass) && !leaving) ShowWindow(glass, SW_SHOWNOACTIVATE);
         if (leaving && there <= 0) { Gone(); return false; }
-        return more || fades || fresh || gleams;
+        return more || fades || gleams;
     }
     float was = -1;
     int lit = 0;
@@ -1071,15 +1071,6 @@ class Panel {
         starts = StartsWithWindows();
         Size_();
         openedAt = tryAt = Now();
-        if (Canvas()) {  // the first picture needs something to see through
-            HDC screen = GetDC(nullptr);
-            POINT c_ = Corner();
-            BitBlt(memory, 0, 0, gw, gh, screen, c_.x, c_.y, SRCCOPY);
-            ReleaseDC(nullptr, screen);
-            GdiFlush();
-            memcpy(behind.data(), bits, behind.size());
-        }
-        watch.Start();
         ShowWindow(window, SW_SHOW);
         ToFront(window);
         for (MSG m; IsWindow(window);) {
