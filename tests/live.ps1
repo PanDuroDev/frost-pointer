@@ -201,7 +201,12 @@ Check 'the pointer also comes back when it is killed' ($ms -ge 0 -and [Live]::Ar
 # the longest streak there is
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/FrostPointer" | Out-Null
 Set-Content "$env:LOCALAPPDATA/FrostPointer/settings.ini" "[frost]`r`nblurTime=120`r`nblurStrength=100" -Encoding Unicode
-$guard = Start-Process $Exe -PassThru
+# started the way an update starts it
+$ready = New-Object Threading.EventWaitHandle($false, 'ManualReset', "Local\FrostReady$PID")
+Set-Content "$Exe.old" 'old'
+$guard = Start-Process $Exe -ArgumentList "--updated $PID" -PassThru
+Check 'after an update it says that it is there' $ready.WaitOne(15000)
+Check 'and clears the old version away' ((WaitFor 8000 { -not (Test-Path "$Exe.old") }) -ge 0)
 [void](WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before })
 Start-Sleep 1
 $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | Where-Object Name -eq (Split-Path $Exe -Leaf)

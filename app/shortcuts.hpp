@@ -17,6 +17,23 @@ static std::wstring AppKey(const std::wstring& path) {
     return key;
 }
 
+// And back again
+static std::wstring AppPath(const std::wstring& key) {
+    std::wstring path;
+    for (size_t i = 0; i + 4 <= key.size(); i += 4) path += (WCHAR)wcstoul(key.substr(i, 4).c_str(), nullptr, 16);
+    return path;
+}
+
+// Every app something has been said about: also those that do not run now
+static std::vector<std::wstring> KnownApps() {
+    std::vector<WCHAR> all(65000);
+    std::vector<std::wstring> apps;
+    GetPrivateProfileSectionW(L"apps", all.data(), (DWORD)all.size(), SettingsFile().c_str());
+    for (const WCHAR* line = all.data(); *line; line += wcslen(line) + 1)
+        if (std::wstring s = line; s.find(L'=') != std::wstring::npos && !(s.find(L'=') % 4) && _wtoi(s.c_str() + s.find(L'=') + 1)) apps.push_back(AppPath(s.substr(0, s.find(L'='))));
+    return apps;
+}
+
 static int Exceptions(const std::wstring& path) {
     return path.empty() ? 0 : GetPrivateProfileIntW(L"apps", AppKey(path).c_str(), 0, SettingsFile().c_str()) & 3;
 }
@@ -79,28 +96,32 @@ static bool Bind(HWND window, int tool, int key, bool save) {
 static bool LaunchTool(int tool, POINT p) {
     if ((g_excluded & kNoKeys) || tool < 0 || tool >= kTools || !g_menuWindow || MenuOpen()) return false;
     HWND below = GetAncestor(WindowFromPoint(p), GA_ROOT);
-    if ((below && below == g_panel) || IsSystemPanel(below) || IsClass(below, L"FrostPointerColor") || IsClass(below, L"FrostPointerArea") ||
+    if ((below && below == g_panel) || IsSystemPanel(below) || IsClass(below, L"FrostPointerColor") || IsClass(below, L"FrostPointerPicture") || IsClass(below, L"FrostPointerArea") ||
         (g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)))) return false;
     return PostMessageW(g_menuWindow, MENU_TOOL, tool, MAKELPARAM(p.x, p.y));
 }
 
+// Half of the screen, or its middle. Windows counts an unseen edge as part of a window; what is seen shall touch the edges
 static void ArrangeWindow(const Target& t, int tool) {
     MONITORINFO mi{sizeof mi};
-    if (!t.app || t.small || !IsWindow(t.window) || !GetMonitorInfoW(t.monitor, &mi)) return;
-    RECT r = mi.rcWork, old;
-    if (!GetWindowRect(t.window, &old)) return;
+    RECT whole, seen;
+    WINDOWPLACEMENT placed{sizeof placed};
+    if (!t.app || t.small || !GetMonitorInfoW(t.monitor, &mi) || !GetWindowPlacement(t.window, &placed) || (tool != kCenter && !(t.Style() & WS_THICKFRAME))) { Tell(false, Say().failed); return; }
+    if (IsZoomed(t.window)) {
+        // the size it has when it is not maximised
+        ShowWindow(t.window, SW_RESTORE);
+        for (int i = 0; i < 20 && IsZoomed(t.window); i++) Sleep(10);
+    }
+    if (!GetWindowRect(t.window, &whole)) return;
+    if (FAILED(DwmGetWindowAttribute(t.window, DWMWA_EXTENDED_FRAME_BOUNDS, &seen, sizeof seen))) seen = whole;
+    RECT r = mi.rcWork;
     int w = r.right - r.left, h = r.bottom - r.top;
     if (tool == kCenter) {
-        w = std::min<LONG>(w, old.right - old.left);
-        h = std::min<LONG>(h, old.bottom - old.top);
-        r.left += (r.right - r.left - w) / 2;
-        r.top += (r.bottom - r.top - h) / 2;
-    } else {
-        if (!(t.Style() & WS_THICKFRAME)) return;
-        if (tool == kRightHalf) r.left += w / 2;
-        w = r.right - r.left - (tool == kLeftHalf ? (w + 1) / 2 : 0);
-    }
-    if (IsZoomed(t.window)) ShowWindowAsync(t.window, SW_RESTORE);
-    if (!SetWindowPos(t.window, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS))
-        Tell(false, Say().failed);
+        int sw = std::min<int>(w, seen.right - seen.left), sh = std::min<int>(h, seen.bottom - seen.top);
+        r.left += (w - sw) / 2, r.top += (h - sh) / 2, r.right = r.left + sw, r.bottom = r.top + sh;
+    } else if (tool == kRightHalf) r.left += w / 2;
+    else r.right = r.left + w / 2;
+    r.left -= seen.left - whole.left, r.top -= seen.top - whole.top, r.right += whole.right - seen.right, r.bottom += whole.bottom - seen.bottom;
+    if (!SetWindowPos(t.window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS))
+        Tell(false, GetLastError() == ERROR_ACCESS_DENIED ? Say().denied : Say().failed);
 }

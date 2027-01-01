@@ -60,9 +60,10 @@ static BOOL CALLBACK CollectApps(HWND w, LPARAM lp) {
     if (!path.empty() && std::find(apps.begin(), apps.end(), path) == apps.end()) apps.push_back(path);
     return TRUE;
 }
+#include "update.hpp"
 
 struct Choice { PCWSTR ar, en; int value; };
-enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes, kBinding, kPause, kException };
+enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes, kBinding, kPause, kApps };
 struct Row {
     int kind;
     PCWSTR key, ar, en, arMore = nullptr, enMore = nullptr;
@@ -104,25 +105,13 @@ static const std::vector<Page>& Pages() {
                     {L"Ctrl + Shift + كلك يسار", L"Ctrl + Shift + left click", kMenuCtrl | kMenuShift}, {L"Alt + كلك يسار", L"Alt + left click", kMenuAlt}, {L"إيقاف", L"Off", 0}}}}},
             {L"الحجم", L"Size", {{kSlider, L"menuSize", L"حجم القائمة", L"Size of the ring", nullptr, nullptr, 100, 70, 200, 5, L"%"}}},
             {L"الأزرار", L"Buttons", {{kTool, L"ringHide", L"", L""}}}}},
-        {L"عام", L"General", 0x636366, "M5 7 L13 7 M17 7 L19 7 M15 4.8 A2.2 2.2 0 1 0 15 9.2 A2.2 2.2 0 1 0 15 4.8 Z M5 17 L7 17 M11 17 L19 17 M9 14.8 A2.2 2.2 0 1 0 9 19.2 A2.2 2.2 0 1 0 9 14.8 Z", {
-            {L"التشغيل", L"Running", {
-                {kStart, L"start", L"يشتغل مع ويندوز", L"Start with Windows"},
-                {kToggle, L"skipFullscreen", L"يتوقف في الألعاب وملء الشاشة", L"No effects in full screen apps", nullptr, nullptr, 1}}},
-            {L"هذه النافذة", L"This window", {
-                {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
-                {kPick, L"theme", L"المظهر", L"Appearance", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
-                {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
-            {L"Frost Pointer", L"Frost Pointer", {
-                {kButton, L"home", L"صفحة المشروع والتحديثات", L"Project page and updates", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"فتح", L"Open", 0}}},
-                {kButton, L"reset", L"إرجاع كل الإعدادات لأصلها", L"Put all settings back", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إرجاع", L"Reset", 0}}},
-                {kButton, L"quit", L"إغلاق البرنامج", L"Close the program", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إغلاق", L"Quit", 0}}}}}}},
-        {L"الأدوات", L"Tools", 0x008C85, "M4 6 H20 V18 H4 Z M8 10 H9 M12 10 H13 M16 10 H17 M8 14 H16", {
+        {L"الأدوات", L"Tools", 0x008C85, "M6 6 L18 6 A2 2 0 0 1 20 8 L20 16 A2 2 0 0 1 18 18 L6 18 A2 2 0 0 1 4 16 L4 8 A2 2 0 0 1 6 6 Z M8 10 L8.2 10 M12 10 L12.2 10 M16 10 L16.2 10 M8.5 14 L15.5 14", {
             {L"التصوير والألوان", L"Captures and colors", {
-                {kToggle, L"editPicture", L"تحرير لقطة النافذة أو الشاشة", L"Edit window and screen captures"},
-                {kToggle, L"editArea", L"تحرير لقطة المنطقة", L"Edit area captures", L"بدلاً من أداة ويندوز", L"Use Frost instead of Snipping Tool"},
+                {kToggle, L"editPicture", L"تعديل صورة النافذة قبل حفظها", L"Edit window pictures before saving", L"قص وتعتيم وإطار", L"Crop, black out, frame"},
+                {kToggle, L"editArea", L"تعديل صورة الجزء المحدد", L"Edit pictures of an area", L"بدلاً من أداة ويندوز", L"Instead of the Windows Snipping Tool"},
                 {kToggle, L"rgb", L"نسخ اللون بصيغة RGB", L"Copy colors as RGB"}}},
-            {L"الاختصارات", L"Shortcuts", {
-                {kBinding, L"shortcut0", L"", L"", L"اضغط حرفًا أو رقمًا أو زرًا جانبيًا، والحذف للإلغاء", L"Press a letter, digit or side button. Delete clears.", 0},
+            {L"الاختصارات: اضغط الزر ثم حرفاً أو رقماً أو زراً جانبياً في الماوس، والحذف يلغي", L"Shortcuts: click, then press a letter, a digit or a side button. Delete clears", {
+                {kBinding, L"shortcut0", L"", L"", nullptr, nullptr, 0},
                 {kBinding, L"shortcut1", L"", L"", nullptr, nullptr, 1},
                 {kBinding, L"shortcut2", L"", L"", nullptr, nullptr, 2},
                 {kBinding, L"shortcut3", L"", L"", nullptr, nullptr, 3},
@@ -136,16 +125,26 @@ static const std::vector<Page>& Pages() {
                 {kBinding, L"shortcut11", L"", L"", nullptr, nullptr, 11},
                 {kBinding, L"shortcut12", L"", L"", nullptr, nullptr, 12},
                 {kBinding, L"shortcut13", L"", L"", nullptr, nullptr, 13},
-            }},
-        }},
-        {L"التطبيقات", L"Apps", 0xE08034, "M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z", {
+            }}}},
+        {L"التطبيقات", L"Apps", 0xE08034, "M4.5 4.5 L10 4.5 L10 10 L4.5 10 Z M14 4.5 L19.5 4.5 L19.5 10 L14 10 Z M4.5 14 L10 14 L10 19.5 L4.5 19.5 Z M14 14 L19.5 14 L19.5 19.5 L14 19.5 Z", {
             {L"كل التطبيقات", L"All apps", {
-                {kPause, L"pause", L"إيقاف التأثيرات مؤقتًا", L"Pause effects", L"حتى استئنافها أو إعادة التشغيل", L"Until resumed or restarted"}}},
-            {L"أثناء نشاط التطبيق", L"While this app is active", {
-                {kButton, L"app", L"اختر تطبيقًا مفتوحًا", L"Select a running app", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"اختيار", L"Choose", 0}}},
-                {kException, L"effectsOff", L"تعطيل التأثيرات", L"Disable effects", nullptr, nullptr, kNoEffects},
-                {kException, L"keysOff", L"تعطيل الاختصارات والقائمة", L"Disable shortcuts and ring", nullptr, nullptr, kNoKeys}}},
-        }},
+                {kPause, L"pause", L"إيقاف التأثيرات مؤقتاً", L"Pause effects", L"لين ترجّعها أو يشتغل البرنامج من جديد", L"Until you resume them or restart the program"}}},
+            {L"وش يشتغل داخل كل تطبيق", L"What works inside each app", {{kApps, L"apps", L"", L""}}}}},
+        {L"عام", L"General", 0x636366, "M5 7 L13 7 M17 7 L19 7 M15 4.8 A2.2 2.2 0 1 0 15 9.2 A2.2 2.2 0 1 0 15 4.8 Z M5 17 L7 17 M11 17 L19 17 M9 14.8 A2.2 2.2 0 1 0 9 19.2 A2.2 2.2 0 1 0 9 14.8 Z", {
+            {L"التشغيل", L"Running", {
+                {kStart, L"start", L"يشتغل مع ويندوز", L"Start with Windows"},
+                {kToggle, L"skipFullscreen", L"يتوقف في الألعاب وملء الشاشة", L"No effects in full screen apps", nullptr, nullptr, 1}}},
+            {L"هذه النافذة", L"This window", {
+                {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
+                {kPick, L"theme", L"المظهر", L"Appearance", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
+                {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
+            {L"التحديثات", L"Updates", {
+                {kButton, L"update", L"تحديث البرنامج", L"Updates", L" ", L" ", 0, 0, 0, 1, L"", {{L"تحقق", L"Check", 0}}},
+                {kToggle, L"autoUpdate", L"تحديث تلقائي عند التشغيل", L"Update by itself at startup", L"يثبّت النسخة الجديدة ويعيد تشغيل البرنامج", L"Installs the new version and restarts the program"}}},
+            {L"Frost Pointer", L"Frost Pointer", {
+                {kButton, L"home", L"صفحة المشروع", L"Project page", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"فتح", L"Open", 0}}},
+                {kButton, L"reset", L"إرجاع كل الإعدادات لأصلها", L"Put all settings back", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إرجاع", L"Reset", 0}}},
+                {kButton, L"quit", L"إغلاق البرنامج", L"Close the program", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إغلاق", L"Quit", 0}}}}}}},
     };
     return all;
 }
@@ -157,27 +156,97 @@ class Panel {
     struct Spot { int id; float x, y, w, h; };
 
     HWND window = nullptr, glass = nullptr;
-    int listening = -1, excluded = 0;
-    std::wstring selectedApp;
+    int listening = -1, refused = -1;
+    double refusedAt = -10;
+    bool ours = false;  // the refused key belongs to another tool of this program
 
-    void ChooseApp() {
-        std::vector<std::wstring> apps;
-        EnumWindows(CollectApps, (LPARAM)&apps);
-        std::sort(apps.begin(), apps.end());
-        HMENU menu = CreatePopupMenu();
-        if (apps.empty()) AppendMenuW(menu, MF_GRAYED, 0, ar ? L"لا توجد تطبيقات مفتوحة" : L"No open apps");
-        for (size_t i = 0; i < apps.size(); i++)
-            AppendMenuW(menu, apps[i] == selectedApp ? MF_CHECKED : MF_STRING, i + 1, apps[i].c_str());
-        POINT at;
-        GetCursorPos(&at);
-        int got = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0), at.x, at.y, 0, window, nullptr);
-        DestroyMenu(menu);
-        if (got) selectedApp = apps[got - 1], excluded = Exceptions(selectedApp);
+    struct App { std::wstring path, name; int flags; HICON icon; ComPtr<ID2D1Bitmap> picture; ID2D1DeviceContext* of; };
+    std::vector<App> apps;
+    static constexpr int kApp = 200000;
+    static constexpr float kAppRow = 50;
+    int updating = -1;
+
+    void FreeApps() {
+        for (auto& a : apps) if (a.icon) DestroyIcon(a.icon);
+        apps.clear();
+    }
+
+    // Those with an exception first, also when they do not run now
+    void LoadApps() {
+        std::vector<std::wstring> paths;
+        for (auto& k : KnownApps()) paths.push_back(k);
+        EnumWindows(CollectApps, (LPARAM)&paths);
+        FreeApps();
+        for (auto& path : paths) {
+            if (apps.size() >= 24 || std::any_of(apps.begin(), apps.end(), [&](auto& a) { return !_wcsicmp(a.path.c_str(), path.c_str()); })) continue;
+            SHFILEINFOW info{};
+            SHGetFileInfoW(path.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof info, SHGFI_ICON | SHGFI_LARGEICON);
+            apps.push_back({path, Target::Called(path), Exceptions(path), info.hIcon, nullptr, nullptr});
+        }
+        std::stable_sort(apps.begin(), apps.end(), [](auto& a, auto& b) { return !a.flags != !b.flags ? a.flags != 0 : _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+    }
+
+    ID2D1Bitmap* IconOf(App& a) {
+        if (a.icon && (!a.picture || a.of != below.dc.Get())) {
+            ComPtr<IWICBitmap> made;
+            a.picture.Reset(), a.of = below.dc.Get();
+            if (SUCCEEDED(below.wic->CreateBitmapFromHICON(a.icon, &made))) {
+                ComPtr<IWICFormatConverter> color;
+                if (SUCCEEDED(below.wic->CreateFormatConverter(&color)) && SUCCEEDED(color->Initialize(made.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+                    below.dc->CreateBitmapFromWicBitmap(color.Get(), nullptr, a.picture.GetAddressOf());
+            }
+        }
+        return a.picture.Get();
+    }
+
+    void Apps_(float x, float y, float w) {
+        float second = ar ? x + 16 : x + w - 64, first_ = ar ? second + 92 : second - 92;
+        Text(below, ar ? L"الاختصارات" : L"Shortcuts", second - 26, y + 6, 100, 20, 11, c.soft, false, 1);
+        Text(below, ar ? L"التأثيرات" : L"Effects", first_ - 26, y + 6, 100, 20, 11, c.soft, false, 1);
+        y += 30;
+        if (apps.empty()) Text(below, ar ? L"ما فيه تطبيقات مفتوحة" : L"No apps are open", x + 16, y, w - 32, kAppRow, 13, c.soft, false, 1);
+        for (int i = 0; i < (int)apps.size(); i++, y += kAppRow) {
+            auto& a = apps[i];
+            Separator(x, y, w);
+            float ix = ar ? x + w - 44 : x + 16;
+            if (auto* icon = IconOf(a)) below.dc->DrawBitmap(icon, D2D1::RectF(ix, y + 11, ix + 28, y + 39), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            float names = w - 60 - 180;
+            Text(below, a.name, ar ? x + w - 54 - names : x + 54, y, names, kAppRow, 13, c.text, false);
+            Toggle(kApp + i * 2, !(a.flags & kNoEffects), first_, y + 13, 1, true);
+            Toggle(kApp + i * 2 + 1, !(a.flags & kNoKeys), second, y + 13, 1, true);
+        }
+    }
+
+    void SetApp(int id) {
+        size_t i = (id - kApp) / 2;
+        if (i >= apps.size()) return;
+        auto& a = apps[i];
+        int flags = a.flags ^ ((id - kApp) % 2 ? kNoKeys : kNoEffects);
+        if (WritePrivateProfileStringW(L"apps", AppKey(a.path).c_str(), flags ? std::to_wstring(flags).c_str() : nullptr, SettingsFile().c_str())) a.flags = flags;
+        dirty = true;
+    }
+
+    // What the row about updates says, and its button
+    std::pair<std::wstring, std::wstring> UpdateWords() const {
+        std::wstring tag;
+        { std::lock_guard hold(Updates::lock); tag = Updates::found.tag.empty() ? L"" : Updates::found.tag.substr(1); }
+        std::wstring look = ar ? L"تحقق" : L"Check", wait = L"…";
+        switch (Updates::state) {
+            case Updates::sLooking: return {ar ? L"يبحث عن نسخة جديدة" : L"Looking for a new version", wait};
+            case Updates::sNewest: return {ar ? L"عندك آخر نسخة" : L"You have the newest version", look};
+            case Updates::sFound: return {(ar ? L"فيه نسخة جديدة: " : L"There is a new version: ") + tag, ar ? L"تثبيت" : L"Install"};
+            case Updates::sLoading: return {(ar ? L"ينزّل " : L"Downloading ") + tag, std::to_wstring(Updates::part) + L"%"};
+            case Updates::sLeaving: return {ar ? L"يعيد التشغيل" : L"Restarting", wait};
+            case Updates::sNoNet: return {ar ? L"ما قدر يوصل إلى GitHub" : L"GitHub could not be reached", look};
+            case Updates::sNoFile: return {ar ? L"الملف اللي وصل مو سليم، ما تغيّر شيء" : L"The file was not right. Nothing was changed", look};
+            case Updates::sNoRoom: return {ar ? L"ما يقدر يكتب في مجلد البرنامج" : L"The program's folder cannot be written to", look};
+        }
+        return {(ar ? L"النسخة الحالية: " : L"This is version ") + std::wstring(FP_VERSION), look};
     }
 
     void Assign(int key) {
-        if (!SendMessageW(g_host, FP_BIND, listening, key))
-            MessageBoxW(window, ar ? L"الاختصار غير متاح" : L"Shortcut unavailable", L"Frost Pointer", MB_ICONWARNING);
+        ours = BoundTool(key) >= 0 && BoundTool(key) != listening;
+        if (!SendMessageW(g_host, FP_BIND, listening, key)) refused = listening, refusedAt = Now();
         listening = -1;
         dirty = true;
     }
@@ -383,8 +452,10 @@ class Panel {
         }
     }
 
-    static float HighOf(const Row& r) {
+    float HighOf(const Row& r) const {
         switch (r.kind) {
+            case kApps: return 30 + kAppRow * std::max<size_t>(1, apps.size());
+            case kBinding: return 42;
             case kShapes: return 104;
             case kTry: return 132;
             case kList: return 40.f * r.choices.size();
@@ -441,16 +512,19 @@ class Panel {
                 if (i) Separator(x, y, w);
                 bool usable = true;
                 if (r.needs) for (auto& o : p.groups) for (auto& q : o.rows) if (!wcscmp(q.key, r.needs)) usable = Value(q);
-                if (r.kind == kException) usable = !selectedApp.empty();
                 float faint = usable ? 1 : .4f;
                 // what it is, at the start of the row; what it is set to, at its end
                 float names = r.kind == kSlider || r.kind == kPick ? w * .36f : w - 110, tx = ar ? x + w - 16 - names : x + 16;
                 if (r.kind == kBinding) {
-                    PCWSTR layout[] = {ar ? L"النصف الأيسر" : L"Left half", ar ? L"النصف الأيمن" : L"Right half", ar ? L"توسيط النافذة" : L"Center window"};
-                    Text(below, r.standard < aCount ? Say().action[r.standard] : layout[r.standard - aCount], tx, y, names - 46, r.arMore ? 34 : h, 13, c.text, false);
-                    if (r.arMore) Text(below, ar ? r.arMore : r.enMore, tx, y + 31, names - 46, 18, 11, c.soft, false);
-                } else if (!wcscmp(r.key, L"app") && !selectedApp.empty()) {
-                    Text(below, PathFindFileNameW(selectedApp.c_str()), tx, y, names, h, 13, c.text, false);
+                    static constexpr const char* kPlaces[] = {"M5 5 L19 5 L19 19 L5 19 Z M12 5 L12 19 M8.5 9 L8.5 15", "M5 5 L19 5 L19 19 L5 19 Z M12 5 L12 19 M15.5 9 L15.5 15", "M4 5 L20 5 L20 19 L4 19 Z M8.5 9 L15.5 9 L15.5 15 L8.5 15 Z"};
+                    PCWSTR places[] = {ar ? L"النافذة لنصف الشاشة الأيسر" : L"Window to the left half", ar ? L"النافذة لنصف الشاشة الأيمن" : L"Window to the right half", ar ? L"النافذة لوسط الشاشة" : L"Window to the middle"};
+                    const char* ink = dark ? EDGE : "#1B1B1F";
+                    bool tool = r.standard < aCount;
+                    Sign(below, tool ? Glyph(r.standard, false, ink) : Line(kPlaces[r.standard - aCount], ink, 2), ar ? x + w - 28 : x + 28, mid, .8f);
+                    Text(below, tool ? Say().action[r.standard] : places[r.standard - aCount], ar ? x + 176 : x + 50, y, w - 226, h, 13, c.text, false);
+                } else if (!wcscmp(r.key, L"update")) {
+                    Text(below, ar ? r.ar : r.en, tx, y + 9, names, 20, 13, c.text, false);
+                    Text(below, UpdateWords().first, tx, y + 29, names, 18, 11, Updates::state == Updates::sFound ? 0x0A84FF : c.soft, false);
                 } else if (r.arMore) {
                     Text(below, ar ? r.ar : r.en, tx, y + 9, names, 20, 13, c.text, false, 0, faint);
                     Text(below, ar ? r.arMore : r.enMore, tx, y + 29, names, 18, 11, c.soft, false, 0, faint);
@@ -459,7 +533,7 @@ class Panel {
                 switch (r.kind) {
                     case kToggle: Toggle(id, Value(r), end(48), mid - 12, faint, usable); break;
                     case kPause: Toggle(id, g_paused, end(48), mid - 12, 1, true); break;
-                    case kException: Toggle(id, excluded & r.standard, end(48), mid - 12, faint, usable); break;
+                    case kApps: Apps_(x, y, w); break;
                     case kStart: Toggle(id, starts, end(48), mid - 12, 1, true); break;
                     case kPick: Pick(id, r, end(w * .52f), mid - 14, w * .52f, 28, faint); break;
                     case kSlider: {
@@ -497,8 +571,11 @@ class Panel {
                         bool red = !wcscmp(r.key, L"quit"), sure = !wcscmp(r.key, L"reset") && Now() - sureAt < 4;
                         float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + 5000, pressed == id ? 1.f : 0.f), over = At(id + 7000, Over(id) ? 1.f : 0.f), z = Shown(mid - 14, 28);
                         if (z > .05f) high.push_back(Piece(bx - 2 * press, mid - 14 * z - press, bw + 4 * press, 28 * z + 2 * press, 14 * z + press, red || sure ? 0xFF453A : dark ? 0x74747E : 0xFFFFFF, (dark ? .45f : .72f) + .25f * over - .5f * press));
-                        if (r.kind == kBinding)
-                            Text(above, listening == r.standard ? ar ? L"اضغط الآن…" : L"Press now…" : KeyLabel(bindings[r.standard], ar), bx, mid - 14, bw, 28, 12, listening == r.standard ? 0x0A84FF : c.text, true, 1, z);
+                        if (r.kind == kBinding) {
+                            bool no = refused == r.standard && Now() - refusedAt < 2.5;
+                            std::wstring says = no ? ours ? ar ? L"مستخدم لأداة ثانية" : L"Used by another tool" : ar ? L"محجوز لبرنامج ثاني" : L"Used by another app" : listening == r.standard ? ar ? L"اضغط الآن…" : L"Press now…" : KeyLabel(bindings[r.standard], ar);
+                            Text(above, says, bx, mid - 14, bw, 28, 12, no ? 0xFF453A : listening == r.standard ? 0x0A84FF : bindings[r.standard] ? c.text : c.soft, no || listening == r.standard || bindings[r.standard], 1, z);
+                        } else if (!wcscmp(r.key, L"update")) Text(above, UpdateWords().second, bx, mid - 14, bw, 28, 12, c.text, true, 1, z);
                         else Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
                         Hot(id, bx, mid - 14, bw, 28);
                         break;
@@ -568,7 +645,7 @@ class Panel {
             low.push_back(Piece(0, 0, W, H, 26, c.body, c.bodyAlpha));
             Main();
             Side();
-            if (high.size() > 40) high.resize(40);
+            if (high.size() > 64) high.erase(high.begin(), high.end() - 64);  // the side bar is the last
             bool a = below.End(inkBelow.data()), b = above.End(inkAbove.data());
             inked = Now() - began;
             if (!a || !b) { signs.clear(), shapes.clear(); return false; }
@@ -620,6 +697,8 @@ class Panel {
         if (fabsf(goal - scroll) > .3f) scroll += (goal - scroll) * std::min(1.f, dt * 18), more = true;
         else if (scroll != goal) scroll = goal, more = true;
         if (sureAt > 0 && now - sureAt > 4) sureAt = -10, more = true;
+        if (refused >= 0 && now - refusedAt > 2.5) refused = -1, more = true;
+        if (int is = Updates::state * 1000 + Updates::part; is != updating) updating = is, more = true;
         if (Trying()) more = true;
         if (page == 0 && now - shapesAt > .5 && now - tryAt < 2) more = true;
         float there = leaving ? 1 - Smooth((now - leftAt) / .13) : Smooth((now - openedAt) / .2);
@@ -697,6 +776,8 @@ class Panel {
 
     void Turn(int to) {
         if (to < 0 || to >= (int)Pages().size() || to == page) return;
+        listening = -1;
+        if (!wcscmp(Pages()[to].en, L"Apps")) LoadApps();
         page = to, scroll = goal = 0, tryAt = Now(), dirty = true;
         for (auto it = moves.begin(); it != moves.end();) it = it->first >= kOption ? moves.erase(it) : std::next(it);
         target.clear();
@@ -720,6 +801,7 @@ class Panel {
         if (id == kDown) { Leave(false); return; }
         if (id == kZoom) { Zoom(); return; }
         if (id >= kPage && id < kOption) { Turn(id - kPage); return; }
+        if (id >= kApp) { SetApp(id); return; }
         bool many = id >= kOption * 20;
         auto* r = RowOf(many ? id / 20 : id);
         if (!r) return;
@@ -731,28 +813,18 @@ class Panel {
             case kTool: Put(*r, Value(*r) ^ 1 << k); break;
             case kPause: PauseEffects(); break;
             case kBinding: listening = r->standard; break;
-            case kException:
-                if (!selectedApp.empty()) {
-                    int flags = excluded ^ r->standard;
-                    if (WritePrivateProfileStringW(L"apps", AppKey(selectedApp).c_str(), flags ? std::to_wstring(flags).c_str() : nullptr, SettingsFile().c_str()))
-                        excluded = flags;
-                    else MessageBoxW(window, Say().failed, L"Frost Pointer", MB_ICONWARNING);
-                }
-                break;
             case kButton:
-                if (!wcscmp(r->key, L"app")) ChooseApp();
+                if (!wcscmp(r->key, L"update")) { if (Updates::state == Updates::sFound) Updates::Take(); else Updates::Check(false); }
                 else if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
                 else if (!wcscmp(r->key, L"quit")) Quit();
                 else if (Now() - sureAt > 4) sureAt = Now();  // asks once more
                 else {
                     sureAt = -10;
                     for (auto& p : Pages()) for (auto& g : p.groups) for (auto& o : g.rows)
-                        if (o.kind != kStart && o.kind != kButton && o.kind != kTry && o.kind != kShapes) WritePrivateProfileStringW(L"frost", o.key, nullptr, SettingsFile().c_str());
+                        if (o.kind != kStart && o.kind != kButton && o.kind != kTry && o.kind != kShapes && o.kind != kApps && o.kind != kPause) WritePrivateProfileStringW(L"frost", o.key, nullptr, SettingsFile().c_str());
                     for (int i = 0; i < kTools; i++) SendMessageW(g_host, FP_BIND, i, 0);
-                    WritePrivateProfileStringW(L"frost", L"hidden", nullptr, SettingsFile().c_str());
                     WritePrivateProfileStringW(L"apps", nullptr, nullptr, SettingsFile().c_str());
                     if (g_paused) PauseEffects();
-                    selectedApp.clear(), excluded = 0;
                     values.clear();
                     LoadSettings(), Theme();
                     g_reload = g_wishes = g_screenChanged = true;
@@ -853,7 +925,7 @@ class Panel {
                 else if (wp == 'M' && GetKeyState(VK_CONTROL) < 0) Leave(false);
                 else if (wp == VK_UP || wp == VK_DOWN) Turn(page + (wp == VK_DOWN ? 1 : -1));
                 return 0;
-            case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE) listening = -1; active = LOWORD(wp) != WA_INACTIVE, dirty = true; return 0;
+            case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE) listening = -1; active = LOWORD(wp) != WA_INACTIVE, dirty = true; if (active && !wcscmp(Pages()[page].en, L"Apps") && !pressed) LoadApps(); return 0;
             case WM_SYSCOMMAND:
                 if ((wp & 0xFFF0) == SC_MINIMIZE && !IsIconic(window)) { Leave(false); return 0; }
                 if ((wp & 0xFFF0) == SC_MAXIMIZE) { Zoom(); return 0; }
@@ -950,7 +1022,7 @@ class Panel {
         }
     done:
         g_panel = nullptr;
-        body.Free(), lens.Free();
+        body.Free(), lens.Free(), FreeApps();
         if (section) SelectObject(memory, old), DeleteObject(section);
         if (memory) DeleteDC(memory);
     }

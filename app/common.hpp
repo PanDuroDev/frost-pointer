@@ -108,7 +108,7 @@ static void LoadSettings() {
     s.blurSpeed = num(L"blurFrom", 16, 3, 200);
     s.menuSize = num(L"menuSize", 100, 70, 200) / 100;
     s.white = Setting(L"white", 0);
-    s.ringHide = Setting(L"ringHide", Setting(L"hidden", 0));
+    s.ringHide = Setting(L"ringHide", 0);
     s.menu = Setting(L"menu", kMenuCtrl) & 15;
     s.language = (int)num(L"language", 0, 0, 2);
     g_settings = s;
@@ -183,7 +183,7 @@ static HWND g_host;
 static HICON g_icon;
 static std::atomic<HWND> g_panel, g_panelGlass;  // the settings, and the glass that shows them
 
-#define FP_VERSION L"1.2.0"
+#define FP_VERSION L"1.3.0"
 static std::atomic<int> g_held, g_presses;
 static std::atomic<double> g_movedAt;
 static SRWLOCK g_pathLock = SRWLOCK_INIT;

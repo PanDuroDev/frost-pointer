@@ -967,7 +967,7 @@ class RingMenu {
         }
         auto t = std::make_shared<Target>();
         t->Find(at);
-        if (tool >= aCount) { ArrangeWindow(*t, tool); return; }
+        if (tool >= aCount) { middle = at; Aside([t, tool] { ArrangeWindow(*t, tool); }); return; }
         middle = at;
         if (tool == aMute || tool == aPlay) {
             Aside([t, tool] {

@@ -106,7 +106,7 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
             }
         } else if (down && button == opener && ShortcutHeld() && g_menuWindow) {
             HWND below = GetAncestor(WindowFromPoint(info.pt), GA_ROOT);
-            if (!IsSystemPanel(below) && !IsClass(below, L"FrostPointerColor") && !IsClass(below, L"FrostPointerArea") && !IsClass(below, L"FrostPointerPanel") && !(g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(info.pt, MONITOR_DEFAULTTONEAREST)))) {
+            if (!IsSystemPanel(below) && !IsClass(below, L"FrostPointerColor") && !IsClass(below, L"FrostPointerArea") && !IsClass(below, L"FrostPointerPanel") && !IsClass(below, L"FrostPointerPicture") && !(g_settings.skipFullscreen && IsFullscreen(GetForegroundWindow(), MonitorFromPoint(info.pt, MONITOR_DEFAULTTONEAREST)))) {
                 g_menuX = info.pt.x, g_menuY = info.pt.y;
                 g_menuBeat = Now();
                 g_menuState = kAsked;

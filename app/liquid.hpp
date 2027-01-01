@@ -12,7 +12,7 @@ struct Drop {
 struct Knob { float x, y, w, h, dx, dy, clear, unused; };  // its middle, half its size, the way it points; h 0: none
 
 class Liquid {
-    struct Constants { float size[2], scale, melt, count, fade, gap, mist; Knob knob; Drop drops[40]; };
+    struct Constants { float size[2], scale, melt, count, fade, gap, mist; Knob knob; Drop drops[64]; };
     std::shared_ptr<Gpu> gpu;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> mix, glass;
@@ -82,7 +82,7 @@ class Liquid {
     }
 
     bool Draw(const std::vector<Drop>& drops, const void* marks, float scale, float melt, float gap, float mist, float fade, BYTE* out, const RECT* part = nullptr) {
-        Constants c{{(float)sx, (float)sy}, scale, melt, (float)std::min<size_t>(drops.size(), 40), fade, gap, mist, knob, {}};
+        Constants c{{(float)sx, (float)sy}, scale, melt, (float)std::min<size_t>(drops.size(), 64), fade, gap, mist, knob, {}};
         std::copy_n(drops.begin(), (size_t)c.count, c.drops);
         auto keep = gpu;  // Free() lets go of it
         std::lock_guard hold(keep->lock);

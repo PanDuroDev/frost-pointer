@@ -34,6 +34,7 @@ struct Wishes {
 }
 
 extern service Host {
+    fn started() = "fp_started"
     fn guard() -> i32 = "fp_guard"
     fn start() -> i32 = "fp_start"
     fn stop() = "fp_stop"
@@ -94,6 +95,7 @@ fn run() needs { Host } {
     Host.wishes(mut wish)
     let pointers = paint_all(Host.pointer_px().to_i64(), wish.white != 0)
     give_all(pointers)
+    Host.started()
     let look = frost.Look.new(wish.transitions != 0)
     let spring = frost.Spring { x: 0.0, v: 0.0 }
     let smear = frost.Smear.new()

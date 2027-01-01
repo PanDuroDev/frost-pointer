@@ -201,10 +201,91 @@ static bool Use(POINT at, int action) {
 }
 static std::string Said() { return Utf8(g_ring->note); }
 
+static std::vector<BYTE> Bytes(const std::wstring& path) {
+    std::vector<BYTE> all;
+    if (FILE* f = _wfopen(path.c_str(), L"rb")) {
+        BYTE some[65536];
+        for (size_t n; (n = fread(some, 1, sizeof some, f));) all.insert(all.end(), some, some + n);
+        fclose(f);
+    }
+    return all;
+}
+static void WriteAll(const std::wstring& path, const std::vector<BYTE>& all) {
+    if (FILE* f = _wfopen(path.c_str(), L"wb")) fwrite(all.data(), 1, all.size(), f), fclose(f);
+}
+
+static std::string Answer(const std::string& tag, const std::vector<BYTE>& file, const std::string& more = "", const std::string& from = "PanDuroDev") {
+    return "{\"tag_name\":\"" + tag + "\",\"draft\":false,\"prerelease\":" + (more == "pre" ? "true" : "false") + ",\"assets\":[{\"name\":\"frost-pointer.exe\",\"state\":\"uploaded\",\"size\":" + std::to_string(file.size()) +
+           ",\"digest\":\"" + Utf8(Updates::Digest(file)) + "\",\"browser_download_url\":\"https://github.com/" + from + "/frost-pointer/releases/download/" + tag + "/frost-pointer.exe\"}]}";
+}
+
+// Stands in for GitHub: nothing is asked for in the net
+static bool Pretend(const std::wstring& url, size_t, std::vector<BYTE>& out, bool) {
+    WCHAR path[1000] = L"";
+    GetEnvironmentVariableW(L"FROST_PAYLOAD", path, 1000);
+    auto file = Bytes(path);
+    if (url == Updates::kLatest) { auto s = Answer("v9.9.9", file); out.assign(s.begin(), s.end()); }
+    else out = file;
+    return !file.empty();
+}
+
+// A whole update with copies of this program: one that works, and one that ends at once
+static void Updating() {
+    using namespace Updates;
+    Check("versions are numbers", Number(L"1.10.0") > Number(L"1.9.12") && Number(L"2.0.0") > Number(L"1.99.999") && !Number(L"1.2") && !Number(L"1.2.3.4") && !Number(L"1.02.3") && !Number(L"1.2.3-beta") && !Number(L""));
+    auto self = Bytes(Myself());
+    Release r;
+    Check("a release is understood", Read(Answer("v1.10.0", self), r) && r.version == 1010000 && Right(self, r));
+    auto other = self;
+    other[other.size() / 2] ^= 1;
+    Check("a changed file is refused", !Right(other, r) && !Right({}, r));
+    Release n;
+    Check("what is not one of ours is refused", !Read(Answer("v1.10.0", self, "pre"), n) && !Read(Answer("v1.10.0", self, "", "somebody"), n) && !Read(Answer("1.10.0", self), n) && !Read("{}", n) && !Read("no", n));
+
+    WCHAR temp[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    for (bool good : {true, false}) {
+        std::wstring dir = std::wstring(temp) + (good ? L"frost good" : L"frost bad"), app = dir + L"\\app.exe", payload = dir + L"\\payload";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        auto now = self, next = self;
+        now.push_back('O'), next.push_back(good ? 'G' : 'B');
+        WriteAll(app, now), WriteAll(payload, next);
+        SetEnvironmentVariableW(L"FROST_PAYLOAD", payload.c_str());
+        WritePrivateProfileStringW(L"frost", L"updateTried", nullptr, SettingsFile().c_str());
+        std::wstring line = L"\"" + app + L"\" --guard";
+        STARTUPINFOW si{sizeof si};
+        PROCESS_INFORMATION pi{};
+        bool ran = CreateProcessW(app.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi) && WaitForSingleObject(pi.hProcess, 90000) == WAIT_OBJECT_0;
+        CloseHandle(pi.hProcess), CloseHandle(pi.hThread);
+        if (good) Check("an update takes the place of the old version", ran && Bytes(app).back() == 'G' && Bytes(app + L".new").empty());
+        else Check("one that does not start makes way for the old version", ran && WaitFor(5000, [&] { return !Bytes(app + L".back").empty(); }) >= 0 && Bytes(app).back() == 'O' && Bytes(app + L".new").empty());
+    }
+    Get = Pretend;
+    Updates::Look(true);
+    Check("and is not tried again by itself", state == sFound);
+    state = sRest;
+    WritePrivateProfileStringW(L"frost", L"updateTried", nullptr, SettingsFile().c_str());
+}
+
 int wmain(int count, wchar_t** args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WCHAR here[8];
     if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", here, 8)) return puts("This moves the mouse and clicks; it only runs on GitHub."), 1;
+    // parts that are played by copies of this program: see Updating()
+    if (count > 1 && !wcscmp(args[1], L"--guard")) return fp_guard();
+    if (count > 2 && !wcscmp(args[1], L"--run")) {
+        Updates::Get = Pretend;
+        Updates::waiter = wcstoul(args[2], nullptr, 10);
+        Updates::Look(true);
+        return 0;
+    }
+    if (count > 2 && !wcscmp(args[1], L"--updated")) {
+        char kind = Bytes(Myself()).back();
+        if (kind == 'B') return 1;
+        if (kind == 'O') WriteAll(Myself() + L".back", {'x'});
+        Updates::Signal(L"Ready", wcstoul(args[2], nullptr, 10));
+        return 0;
+    }
     if (count > 1 && !wcscmp(args[1], L"page")) return Page();
     g_out = count > 1 ? args[1] : L".";
     DEVMODEW mode{};
@@ -214,6 +295,7 @@ int wmain(int count, wchar_t** args) {
     Sleep(1000);
     printf("screen %dx%d (%ld)\n", GetSystemMetrics(0), GetSystemMetrics(1), changed);
     SaveSetting(L"language", 2);
+    Updating();
     SaveSetting(L"shortcut11", VK_XBUTTON2);
     SaveSetting(L"shortcut7", 'J');
     SaveSetting(L"shortcut3", VK_XBUTTON1);
@@ -280,7 +362,7 @@ int wmain(int count, wchar_t** args) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     Check("second side button fills the left half", WaitFor(2000, [&] {
         RECT r{};
-        return GetWindowRect(page, &r) && r.left == work.left && r.right == (work.left + work.right) / 2;
+        return !DwmGetWindowAttribute(page, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r) && abs(r.left - work.left) < 2 && abs(r.right - (work.left + work.right) / 2) < 2 && abs(r.top - work.top) < 2 && abs(r.bottom - work.bottom) < 2;
     }) >= 0);
     MoveWindow(page, beforeSnap.left, beforeSnap.top, beforeSnap.right - beforeSnap.left, beforeSnap.bottom - beforeSnap.top, TRUE);
     SaveSetting(L"ringHide", 1 << aMini);
@@ -341,11 +423,15 @@ int wmain(int count, wchar_t** args) {
         Check("black out removes the pixels", pixels == std::vector<DWORD>{0xFF000000, 3, 0xFF000000, 6});
         picture.Change(PictureEditor::undo, {});
         Check("undo restores the crop", pixels == std::vector<DWORD>{2, 3, 5, 6});
+        picture.Change(PictureEditor::undo, {}), picture.Change(PictureEditor::undo, {});
+        Check("undo goes back to the whole picture", width == 3 && pixels == std::vector<DWORD>{1, 2, 3, 4, 5, 6});
+        picture.Change(PictureEditor::crop, {5, 5, 9, 9});
+        Check("nothing chosen changes nothing", width == 3 && picture.before.empty());
     }
     ClearClipboard();
     SaveSetting(L"editPicture", 1);
     HWND editorWindow = nullptr;
-    Check("open the picture before saving", Use(at, aShot) && WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    Check("open the picture before saving", Use(at, aShot) && WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", L"Frost Pointer")) != nullptr; }) >= 0);
     if (editorWindow) {
         SetForegroundWindow(editorWindow);
         Sleep(300);
@@ -364,11 +450,18 @@ int wmain(int count, wchar_t** args) {
     Glide({300, 250}, {620, 450});
     Mouse(MOUSEEVENTF_LEFTUP);
     editorWindow = nullptr;
-    Check("area opens in the same editor", WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    Check("area opens in the same editor", WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", L"Frost Pointer")) != nullptr; }) >= 0);
     if (editorWindow) {
         SetForegroundWindow(editorWindow);
         Sleep(300);
+        RECT place;
+        GetWindowRect(editorWindow, &place);
+        POINT mid{(place.left + place.right) / 2, (place.top + place.bottom) / 2 - 40};
+        Move({mid.x - 90, mid.y - 50}), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(80), Glide({mid.x - 90, mid.y - 50}, {mid.x + 60, mid.y + 40}), Mouse(MOUSEEVENTF_LEFTUP);
+        Sleep(900);
         Shoot(L"area-picture");
+        Key(VK_DELETE, true), Key(VK_DELETE, false), Sleep(900);
+        Shoot(L"area-covered");
         Key(VK_RETURN, true), Key(VK_RETURN, false);
         bool rightSize = false;
         if (WaitFor(4000, [] { return IsClipboardFormatAvailable(CF_DIB); }) >= 0 && OpenClipboard(nullptr)) {
@@ -615,7 +708,7 @@ int wmain(int count, wchar_t** args) {
         Click(spot(option(L"ringHide") * 20 + aColor)), rest();
         Check("a button of the ring can be left out", still() && g_settings.ringHide == 1 << aColor, std::to_string(g_settings.ringHide));
         Click(spot(option(L"ringHide") * 20 + aColor)), rest();
-        Click(spot(Panel::kPage + 5)), rest();
+        Click(spot(Panel::kPage + 4)), rest();
         Click(spot(option(L"editArea"))), rest();
         Check("area editing from Tools", still() && Setting(L"editArea", 0));
         Click(spot(option(L"editArea"))), rest();
@@ -624,17 +717,40 @@ int wmain(int count, wchar_t** args) {
         rest();
         Check("a shortcut is set in Tools", bindings[aShot] == 'K' && Setting(L"shortcut0", 0) == 'K');
         Shoot(L"settings-tools");
+        Click(spot(option(L"shortcut2"))), rest();
+        Key('K', true), Key('K', false);
+        rest();
+        Check("a key is only given once", !bindings[aText] && self->refused == aText && bindings[aShot] == 'K');
+        Shoot(L"settings-refused");
         Click(spot(option(L"shortcut0"))), rest();
         Key(VK_DELETE, true), Key(VK_DELETE, false);
         rest();
         Check("a shortcut can be removed", !bindings[aShot] && !Setting(L"shortcut0", 0));
-        Click(spot(Panel::kPage + 6)), rest();
+        Click(spot(Panel::kPage + 5)), rest();
         Click(spot(option(L"pause"))), rest();
         Check("pause from Apps", still() && g_paused);
         Shoot(L"settings-apps");
         Click(spot(option(L"pause"))), rest();
         Check("resume from Apps", still() && !g_paused);
-        Click(spot(Panel::kPage + 4)), rest();
+        int mine = -1;
+        for (int i = 0; i < (int)self->apps.size(); i++) if (!_wcsicmp(self->apps[i].path.c_str(), Myself().c_str())) mine = i;
+        Check("the open apps are listed", mine >= 0, std::to_string(self->apps.size()));
+        Click(spot(Panel::kApp + mine * 2 + 1)), rest();
+        Check("an app keeps its own shortcuts", Exceptions(Myself()) == kNoKeys && KnownApps() == std::vector<std::wstring>{AppPath(AppKey(Myself()))});
+        Click(spot(Panel::kApp + mine * 2 + 1)), rest();
+        Check("and gets ours back", !Exceptions(Myself()) && KnownApps().empty());
+        Click(spot(Panel::kPage + 6)), rest();
+        Check("updates do not come by themselves", !Setting(L"autoUpdate", 0));
+        Click(spot(option(L"update"))), rest();
+        Check("a new version is found", WaitFor(5000, [] { return Updates::state == Updates::sFound; }) >= 0);
+        rest();
+        Shoot(L"settings-update");
+        Click(spot(option(L"update"))), rest();
+        Check("without the copy that waits nothing is replaced", WaitFor(8000, [] { return Updates::state == Updates::sNoRoom; }) >= 0 && !g_quit && Bytes(Myself() + L".new").empty());
+        Updates::state = Updates::sRest;
+        Click(spot(option(L"autoUpdate"))), rest();
+        Check("they can be let in", Setting(L"autoUpdate", 0) == 1);
+        Click(spot(option(L"autoUpdate"))), rest();
         Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), rest();
         Shoot(L"settings-light");
         Click(spot(option(L"theme") * 20 + 2)), rest();
@@ -645,7 +761,18 @@ int wmain(int count, wchar_t** args) {
         RECT r, s;
         GetWindowRect(panel, &r);
         POINT head{(r.left + r.right) / 2, r.top + 20};
-        Move(head), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(head, {head.x - 260, head.y - 90}), Mouse(MOUSEEVENTF_LEFTUP), rest();
+        // The panel samples the grip on mouse-down. Wait for capture before moving on software renderers.
+        auto grab = [&](POINT p) {
+            Move(p);
+            Mouse(MOUSEEVENTF_LEFTDOWN);
+            DWORD thread = GetWindowThreadProcessId(panel, nullptr);
+            WaitFor(5000, [&] {
+                GUITHREADINFO info{sizeof info};
+                return GetGUIThreadInfo(thread, &info) && info.hwndCapture == panel;
+            });
+            SendMessageTimeoutW(panel, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, nullptr);
+        };
+        grab(head), Glide(head, {head.x - 260, head.y - 90}), Mouse(MOUSEEVENTF_LEFTUP), rest();
         GetWindowRect(panel, &s);
         Check("it is moved by its head", s.left == r.left - 260 && s.top == r.top - 90 && s.right - s.left == r.right - r.left, std::to_string(s.left - r.left) + " " + std::to_string(s.top - r.top));
         Shoot(L"settings-moved");
@@ -657,7 +784,7 @@ int wmain(int count, wchar_t** args) {
         GetWindowRect(panel, &s);
         Check("and small again", s.right - s.left == r.right - r.left);
         POINT corner{s.right - 2, s.bottom - 2};
-        Move(corner), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(corner, {corner.x + 120, corner.y + 60}), Mouse(MOUSEEVENTF_LEFTUP), rest();
+        grab(corner), Glide(corner, {corner.x + 120, corner.y + 60}), Mouse(MOUSEEVENTF_LEFTUP), rest();
         GetWindowRect(panel, &r);
         Check("its corner makes it larger", abs((r.right - r.left) - (s.right - s.left) - 120) < 3, std::to_string(r.right - r.left - s.right + s.left));
         Click(spot(Panel::kDown));
