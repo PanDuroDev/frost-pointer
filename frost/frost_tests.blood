@@ -72,7 +72,7 @@ test "the spring comes to rest" {
 test "faster is always longer, up to a limit" {
     let last: f64 = 0.0
     for i in 1..30u64 {
-        let now = streak(i.to_f64() * 20.0, 27.0)
+        let now = streak(i.to_f64() * 20.0, 27.0, SPAN)
         assert now > last && now < 27.0 * 5.5
         last = now
     }
@@ -110,7 +110,7 @@ test "the streak lies behind the pointer and the buffers are clean again" {
     let smear = Smear.new()
     let path: Vec<Sample> = []
     let _ = recent(run_right(4000.0, 10.0), 10.0, SPAN, mut path)
-    let f = smear.draw(sprite, 0, path, 1.0)
+    let f = smear.draw(sprite, 0, path, 1.0, SPAN, 0.5)
     assert f.reach > 60.0 && f.reach < 27.0 * 5.5
     let behind: u64 = 0
     let before: u64 = 0
@@ -127,7 +127,7 @@ test "the streak lies behind the pointer and the buffers are clean again" {
 test "without ease the blur is just the pointer" {
     let sprite = still(ARROW_KIND, 27, 1.0)
     let smear = Smear.new()
-    let f = smear.draw(sprite, 0, [Sample { x: 100.0, y: 100.0, t: 1.0 }], 0.0)
+    let f = smear.draw(sprite, 0, [Sample { x: 100.0, y: 100.0, t: 1.0 }], 0.0, SPAN, 0.5)
     assert f.x == 100 - sprite.hot_x && f.y == 100 - sprite.hot_y
     for y in 0..27u64 {
         for x in 0..27u64 {
@@ -138,7 +138,7 @@ test "without ease the blur is just the pointer" {
 }
 
 test "the pointer comes back when it is held still after a fast movement" {
-    let l = Look.new()
+    let l = Look.new(true)
     let _ = l.step(0.0, 0, 0.0, false)
     let _ = l.step(1.0, 0, 1.0, false)
     assert l.step(1.1, 0, 1.0, true).act is .Blank
@@ -148,16 +148,31 @@ test "the pointer comes back when it is held still after a fast movement" {
 }
 
 test "a pointer that was hidden is never left invisible" {
-    let l = Look.new()
+    let l = Look.new(true)
     let _ = l.step(0.0, 0, 0.0, false)
     let _ = l.step(1.0, 0, 0.0, true)
     assert l.step(1.1, ABSENT, 0.0, false).restore == 0
-    let m = Look.new()
+    let m = Look.new(true)
     let _ = m.step(0.0, 0, 0.0, false)
     let _ = m.step(1.0, 0, 0.0, true)
     assert m.step(1.1, 4, 0.0, true).restore == 0
-    let n = Look.new()
+    let n = Look.new(true)
     let _ = n.step(0.0, 0, 0.0, false)
     let _ = n.step(1.0, 0, 0.0, true)
     assert n.step(1.1, 0, 0.0, false).act is .Rest
+}
+
+test "without soft changes a new shape is there at once" {
+    let l = Look.new(false)
+    let _ = l.step(0.0, 0, 0.0, false)
+    let _ = l.step(1.0, 0, 0.0, false)
+    assert l.step(2.0, 4, 0.0, false).act is .Rest
+    let m = Look.new(true)
+    let _ = m.step(0.0, 0, 0.0, false)
+    let _ = m.step(1.0, 0, 0.0, false)
+    assert m.step(2.0, 4, 0.0, false).act is .Show { .. }
+}
+
+test "a longer shutter makes a longer streak" {
+    assert streak(500.0, 27.0, 0.07) > streak(500.0, 27.0, SPAN)
 }

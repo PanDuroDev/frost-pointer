@@ -17,6 +17,8 @@ pub struct Look {
     shown_press: f64
     settled: bool
     hidden: bool
+    /// Off: a new shape is there at once.
+    soft: bool
 }
 
 /// What to do with the current pointer.
@@ -32,8 +34,8 @@ pub enum Act {
 @derive(Copy)
 pub struct Turn { restore: i64, act: Act, moving: bool }
 
-pub fn Look.new() -> Look {
-    Look { current: -1, previous: -1, blanked: -1, changed_at: 0.0, shown_press: 0.0, settled: true, hidden: false }
+pub fn Look.new(soft: bool) -> Look {
+    Look { current: -1, previous: -1, blanked: -1, changed_at: 0.0, shown_press: 0.0, settled: true, hidden: false, soft }
 }
 
 /// `seen`: the kind on screen, [[FOREIGN]] or [[ABSENT]]. `hide`: the motion blur is on screen.
@@ -50,7 +52,7 @@ pub fn Look.step(mut l: Look, now: f64, seen: i64, press: f64, hide: bool) -> Tu
     }
     if seen != l.current {
         if l.current >= 0 && !l.settled { restore = l.current }
-        l.previous = l.current
+        l.previous = if l.soft { l.current } else { -1 }
         l.current = seen
         l.changed_at = now
         l.settled = false

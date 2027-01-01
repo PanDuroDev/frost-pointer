@@ -48,13 +48,13 @@ priv fn Smear.take(mut s: Smear, sprite: Sprite, id: i64) {
 }
 
 /// Spreads `sprite` along `path` (oldest first, not empty) into `s.out`. `ease`: 0 to 1, how much blur there is by now.
-/// `id` tells one sprite from another.
-pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f64) -> Frame {
+/// `id` tells one sprite from another. `span`: the time the path covers. `strength`: 0 to 1, how dense a long streak stays.
+pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f64, span: f64, strength: f64) -> Frame {
     s.take(sprite, id)
     let size = sprite.size.to_f64()
     let total: f64 = 0.0
     for i in 1..path.len() { total += apart(path[i], path[i - 1]) }
-    let reach = streak(total, size) * ease
+    let reach = streak(total, size, span) * ease
     let ahead = reach * 0.16
     let whole_way = reach + ahead
     let copies = std.f64.max(1.0, (whole_way / std.f64.max(0.75, size / 36.0)).ceil()).to_u64()
@@ -144,7 +144,7 @@ pub fn Smear.draw(mut s: Smear, sprite: Sprite, id: i64, path: [Sample], ease: f
     }
 
     // spread over a long way it would be hardly there: what is thin is made denser, the more the longer it is
-    let dense = 1.0 + whole_way / size * 0.85
+    let dense = 1.0 + whole_way / size * 1.7 * strength
     let times: Vec<f32> = [dense.to_f32()]
     for i in 1..257u64 {
         let a = std.f64.min(255.0, i.to_f64())

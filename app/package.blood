@@ -1,6 +1,6 @@
 Package {
     name: "frost_pointer"
-    version: "0.1.0"
+    version: "1.0.0"
     entry: "frost_pointer.main"
     caps: []
     windows: Windows { product: "Frost Pointer", description: "Frost Pointer" }
@@ -8,9 +8,13 @@ Package {
     ffi: Ffi {
         symbols: ["fp_*"]
         windows: Link {
-            c_sources: ["host.c"]
-            c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-Wall"]
-            libs: ["user32", "gdi32", "shell32", "advapi32", "dwmapi"]
+            c_sources: ["host.cpp"]
+            include_dirs: ["."]
+            c_flags: ["-std=c++20", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-Wno-missing-field-initializers"]
+            libs: [
+                "user32", "gdi32", "shell32", "advapi32", "dwmapi", "ole32", "oleaut32", "uuid", "d3d11", "dxgi", "dcomp", "d2d1", "d3dcompiler",
+                "dwrite", "windowscodecs", "shlwapi", "version", "urlmon", "runtimeobject",
+            ]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

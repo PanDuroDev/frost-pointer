@@ -5,7 +5,7 @@ namespace frost
 @repr(C) @derive(Copy)
 pub struct Sample { x: f64, y: f64, t: f64 }
 
-/// The time a camera's shutter would be open.
+/// The time a camera's shutter would be open, unless the settings say otherwise.
 pub const SPAN: f64 = 0.04
 
 /// Two places further apart in time than this are not one movement.
@@ -102,7 +102,8 @@ pub fn aim(mut path: Vec<Sample>, x: f64, y: f64, now: f64) {
 
 /// How long the streak is for a path of this length. It follows the speed, but comes gently to a limit, so that
 /// faster always still looks faster.
-pub fn streak(length: f64, size: f64) -> f64 {
-    let most = size * 5.5
+/// `span` is the time the path covers.
+pub fn streak(length: f64, size: f64, span: f64) -> f64 {
+    let most = size * 5.5 * span / SPAN
     most * (1.0 - std.f64.exp(-length / most))
 }

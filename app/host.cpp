@@ -1,0 +1,370 @@
+// The Windows side. Blood asks it what the mouse does, gives it the pictures of the pointer and of the blur, and says when
+// the screen sinks in. The ring and its tools run on a thread of their own, from the files included here.
+#include "common.hpp"
+#include "pressed.hpp"
+#include "apps.hpp"
+#include "aside.hpp"
+#include "text.hpp"
+#include "easel.hpp"
+#include "sites.hpp"
+#include "liquid.hpp"
+#include "color.hpp"
+#include "area.hpp"
+#include "mini.hpp"
+#include "ring.hpp"
+#include "menu.hpp"
+#include "tray.hpp"
+
+struct Input {
+    double now, x, y, moved_at, dpi;
+    int32_t held, presses;      // the buttons that press
+    int32_t seen;               // the number of the pointer on screen, 0: a foreign one, -1: none
+    int32_t over_panel, fullscreen, menu, reload, quit;
+};
+struct Wishes {  // the settings that Blood needs
+    double blur_strength, blur_length, blur_speed;
+    int32_t blur, push_screen, press_pointer, transitions;
+};
+
+static constexpr int kIds[] = {32512, 32651, 32650, 32514, 32649, 32513, 32515, 32631, 32648, 32645, 32644, 32642, 32643, 32646, 32516, 32671, 32672};
+static constexpr WCHAR kHostClass[] = L"FrostPointerHost";
+static HANDLE g_threads[2];
+static DWORD g_inputThread;
+static HWND g_blur;
+static UINT g_taskbar;
+static std::unique_ptr<Screen> g_screen;
+
+static void RestorePointers() { SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0); }
+
+static void Inform(PCWSTR ar, PCWSTR en) {
+    bool a = UseArabic();
+    MessageBoxW(nullptr, a ? ar : en, L"Frost Pointer", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | (a ? MB_RTLREADING | MB_RIGHT : 0));
+}
+
+static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (g_taskbar && message == g_taskbar) Tray(NIM_ADD);
+    switch (message) {
+        case WM_INPUT: {
+            RAWINPUT raw;
+            UINT size = sizeof raw;
+            if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) break;
+            WatchClicks();
+            if (raw.header.dwType != RIM_TYPEMOUSE) break;
+            POINT at;
+            double now = Now();
+            if (GetCursorPos(&at)) {
+                AcquireSRWLockExclusive(&g_pathLock);
+                g_path[g_pathCount++ % ARRAYSIZE(g_path)] = {(double)at.x, (double)at.y, now};
+                ReleaseSRWLockExclusive(&g_pathLock);
+            }
+            g_movedAt = now;
+            static double wokenAt;
+            if (now - wokenAt > .006) wokenAt = now, SetEvent(g_wake);
+            if (USHORT f = raw.data.mouse.usButtonFlags) {
+                bool swapped = GetSystemMetrics(SM_SWAPBUTTON);
+                int left = swapped ? 2 : 1, right = swapped ? 1 : 2;
+                if (f & RI_MOUSE_LEFT_BUTTON_DOWN) OnButton(left, true);
+                if (f & RI_MOUSE_LEFT_BUTTON_UP) OnButton(left, false);
+                if (f & RI_MOUSE_RIGHT_BUTTON_DOWN) OnButton(right, true);
+                if (f & RI_MOUSE_RIGHT_BUTTON_UP) OnButton(right, false);
+            }
+            break;
+        }
+        case WM_SETTINGCHANGE:
+            // Windows loaded its own pointers again (0x2029: a new pointer size)
+            if (wp == SPI_SETCURSORS || wp == 0x2029) g_reload = true, SetEvent(g_wake);
+            break;
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+            g_screenChanged = g_reload = true;
+            SetEvent(g_wake);
+            break;
+        case FP_TRAY:
+            if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) ShowTrayMenu(window);
+            return 0;
+        case WM_CLOSE: Quit(); return 0;
+        case WM_ENDSESSION:
+            if (wp) BringAllBack(), RestorePointers();
+            return 0;
+    }
+    return DefWindowProcW(window, message, wp, lp);
+}
+
+static DWORD WINAPI Listen(void* ready) {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    WNDCLASSW c{};
+    c.lpfnWndProc = HostProc;
+    c.hInstance = GetModuleHandleW(nullptr);
+    c.lpszClassName = kHostClass;
+    RegisterClassW(&c);
+    g_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+    g_host = CreateWindowExW(WS_EX_TOOLWINDOW, kHostClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr);
+    // the keyboard only to know when Ctrl, Shift or Alt goes down
+    RAWINPUTDEVICE devices[] = {{1, 2, RIDEV_INPUTSINK, g_host}, {1, 6, RIDEV_INPUTSINK, g_host}};
+    if (g_host && !RegisterRawInputDevices(devices, 2, sizeof *devices)) DestroyWindow(g_host), g_host = nullptr;
+    SetEvent((HANDLE)ready);
+    if (!g_host) return 1;
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) TranslateMessage(&m), DispatchMessageW(&m);
+    if (g_hook) UnhookWindowsHookEx(g_hook), g_hook = nullptr;
+    Tray(NIM_DELETE);
+    DestroyWindow(g_host);
+    return 0;
+}
+
+static HCURSOR MakePointer(const uint8_t* art, int size, int hotX, int hotY, bool icon) {
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB};
+    uint8_t* out = nullptr;
+    HBITMAP color = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, (void**)&out, nullptr, 0);
+    if (!color) return nullptr;
+    int stride = (size + 15) / 16 * 2;
+    std::vector<BYTE> none((size_t)stride * size, 0);
+    for (int i = 0; i < size * size; i++) {
+        const uint8_t* p = art + (size_t)i * 4;
+        int a = p[3];
+        for (int c = 0; c < 3; c++) out[i * 4 + c] = a ? (BYTE)std::min(255, (p[c] * 255 + a / 2) / a) : 0;
+        out[i * 4 + 3] = (BYTE)a;
+        if (!a) none[i / size * stride + i % size / 8] |= 0x80 >> (i % size % 8);
+    }
+    HBITMAP mask = CreateBitmap(size, size, 1, 1, none.data());
+    ICONINFO info{icon, (DWORD)hotX, (DWORD)hotY, mask, color};
+    HCURSOR made = mask ? (HCURSOR)CreateIconIndirect(&info) : nullptr;
+    if (mask) DeleteObject(mask);
+    DeleteObject(color);
+    return made;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// What Blood calls
+
+extern "C" {
+
+// The program starts itself a second time and only waits for it. However the second one ends, also when it crashes or is
+// killed, the pointers of Windows and the windows of apps that were moved aside come back. 0: this is the second one
+int32_t fp_guard() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    LoadSettings();
+    if (wcsstr(GetCommandLineW(), L"--run")) return 0;
+    CreateMutexW(nullptr, FALSE, L"Local\\FrostPointer");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        Inform(L"البرنامج شغال. إعداداته وإغلاقه من أيقونته جنب الساعة.", L"Frost Pointer is already running. Its icon next to the clock has the settings and closes it.");
+        return 1;
+    }
+    if (FindWindowW(L"FrostDarkPointerHost", nullptr)) {
+        Inform(L"إضافة Frost Dark Pointer شغالة في Windhawk. أوقفها أول عشان ما يتعارضون، ثم شغل البرنامج.",
+               L"The mod Frost Dark Pointer is running in Windhawk. Turn it off first, then start this again.");
+        return 1;
+    }
+    std::wstring path = Myself(), line = L"\"" + path + L"\" --run";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (path.empty() || !CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return 1;
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    BringAllBack();
+    RestorePointers();
+    return 1;
+}
+
+// 1: everything is ready
+int32_t fp_start() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    BringAllBack();  // in case it was ended the hard way last time
+    g_movedAt = Now();
+    g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_wake || !ready) return 0;
+    WNDCLASSW c{};
+    c.lpfnWndProc = DefWindowProcW;
+    c.hInstance = GetModuleHandleW(nullptr);
+    c.lpszClassName = L"FrostPointer";
+    RegisterClassW(&c);
+    c.lpszClassName = L"FrostPointerBlur";
+    RegisterClassW(&c);
+    g_blur = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, c.hInstance, nullptr);
+    // kept out of the picture of the pressed screen, which lies right below it
+    if (g_blur && !SetWindowDisplayAffinity(g_blur, WDA_EXCLUDEFROMCAPTURE)) Log(L"Blur stays in captures: %u", GetLastError());
+    g_screen = std::make_unique<Screen>();
+    g_threads[0] = CreateThread(nullptr, 0, Listen, ready, 0, &g_inputThread);
+    if (!g_threads[0]) return 0;
+    WaitForSingleObject(ready, INFINITE);
+    CloseHandle(ready);
+    g_threads[1] = CreateThread(nullptr, 0, Menu, nullptr, 0, nullptr);
+    return g_host && g_blur && g_threads[1];
+}
+
+void fp_stop() {
+    Quit();
+    BringAllBack();
+    PostThreadMessageW(g_inputThread, WM_QUIT, 0, 0);
+    for (HANDLE t : g_threads)
+        if (t) WaitForSingleObject(t, 3000);
+    if (g_screen) g_screen->Close();
+    if (g_blur) DestroyWindow(g_blur);
+    RestorePointers();
+}
+
+void fp_wishes(Wishes* w) {
+    const Settings& s = g_settings;
+    *w = {s.blurStrength, s.blurLength, s.blurSpeed, s.blur, s.pushScreen, s.pressPointer, s.transitions};
+}
+
+void fp_poll(Input* in) {
+    static POINT last;
+    static double looked = -10, heldAt;
+    static bool full;
+    MSG m;
+    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    POINT at;
+    if (GetCursorPos(&at)) last = at;
+    at = last;
+    HWND front = GetForegroundWindow();
+    int wanted = g_settings.bothButtons ? 3 : 1;
+    double now = Now();
+    in->now = now;
+    in->x = at.x;
+    in->y = at.y;
+    in->dpi = GetDpiForSystem();
+    in->moved_at = g_movedAt;
+    in->presses = (g_presses.exchange(0) & wanted) != 0;
+    // a release that was never told must not keep it pressed
+    bool swapped = GetSystemMetrics(SM_SWAPBUTTON);
+    int held = g_held & wanted;
+    bool really = ((held & 1) && KeyDown(swapped ? VK_RBUTTON : VK_LBUTTON)) || ((held & 2) && KeyDown(swapped ? VK_LBUTTON : VK_RBUTTON));
+    if (!held || really) heldAt = now;
+    else if (now - heldAt > .2) g_held = held = 0;
+    in->held = held != 0;
+    if (g_screenChanged.exchange(false)) g_screen->Close();
+    in->menu = MenuOpen();
+    in->reload = g_reload.exchange(false);
+    in->quit = g_quit;
+    in->over_panel = IsSystemPanel(front) || IsSystemPanel(GetAncestor(WindowFromPoint(at), GA_ROOT));
+    if (now - looked > .3 || in->presses) looked = now, full = g_settings.skipFullscreen && IsFullscreen(front, MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST));
+    in->fullscreen = full;
+    CURSORINFO ci{};
+    ci.cbSize = sizeof ci;
+    in->seen = -1;
+    if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING)) {
+        in->seen = 0;
+        for (int id : kIds)
+            if (ci.hCursor && ci.hCursor == LoadCursorW(nullptr, MAKEINTRESOURCEW(id))) { in->seen = id; break; }
+    }
+}
+
+// The last movements, oldest first
+uint64_t fp_path(Sample* out, size_t room) {
+    AcquireSRWLockShared(&g_pathLock);
+    unsigned have = std::min<unsigned>({g_pathCount, (unsigned)ARRAYSIZE(g_path), (unsigned)room});
+    for (unsigned i = 0; i < have; i++) out[i] = g_path[(g_pathCount - have + i) % ARRAYSIZE(g_path)];
+    ReleaseSRWLockShared(&g_pathLock);
+    return have;
+}
+
+// How many pixels the 64 x 64 square of a pointer takes
+int32_t fp_pointer_px() {
+    DWORD base = 32, cb = sizeof base;
+    RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Cursors", L"CursorBaseSize", RRF_RT_REG_DWORD, nullptr, &base, &cb);
+    return std::clamp((int)lround(base * GetDpiForSystem() / 96. * .85 * g_settings.size), 14, 256);
+}
+
+int32_t fp_give(int32_t id, const uint8_t* pixels, size_t length, int32_t size, int32_t hot_x, int32_t hot_y) {
+    if (size <= 0 || length < (size_t)size * size * 4) return 0;
+    HCURSOR cursor = MakePointer(pixels, size, hot_x, hot_y, false);
+    if (!cursor) return 0;
+    if (SetSystemCursor(cursor, (DWORD)id)) return 1;
+    DestroyCursor(cursor);
+    return 0;
+}
+
+void fp_blank(int32_t id) {
+    BYTE keep[128], none[128]{};
+    memset(keep, 255, sizeof keep);
+    HCURSOR cursor = CreateCursor(nullptr, 0, 0, 32, 32, keep, none);
+    if (cursor && !SetSystemCursor(cursor, (DWORD)id)) DestroyCursor(cursor);
+}
+
+// Some programs load the pointers of Windows again without telling anyone
+int32_t fp_replaced(int32_t id, int32_t size) {
+    ICONINFO info{};
+    HCURSOR cursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
+    if (!cursor || !GetIconInfo(cursor, &info)) return 0;
+    BITMAP bm{};
+    GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof bm, &bm);
+    if (info.hbmColor) DeleteObject(info.hbmColor);
+    if (info.hbmMask) DeleteObject(info.hbmMask);
+    return bm.bmWidth != size;
+}
+
+void fp_tray(const uint8_t* pixels, size_t length, int32_t size) {
+    if (size <= 0 || length < (size_t)size * size * 4) return;
+    g_icon = (HICON)MakePointer(pixels, size, 0, 0, true);
+    Tray(NIM_ADD);
+}
+
+// Shows the blur, w x h pixels, packed
+int32_t fp_show(const uint8_t* pixels, size_t length, int32_t x, int32_t y, int32_t w, int32_t h) {
+    static HDC dc;
+    static HBITMAP bitmap;
+    static BYTE* bits;
+    static int width, height;
+    if (w <= 0 || h <= 0 || length < (size_t)w * h * 4) return 0;
+    if (w > width || h > height) {
+        int nw = std::max(width, (w + 127) & ~127), nh = std::max(height, (h + 127) & ~127);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), nw, -nh, 1, 32, BI_RGB};
+        if (!dc) dc = CreateCompatibleDC(nullptr);
+        BYTE* fresh = nullptr;
+        HBITMAP next = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&fresh, nullptr, 0);
+        if (!next) return 0;
+        SelectObject(dc, next);
+        if (bitmap) DeleteObject(bitmap);
+        bitmap = next, bits = fresh, width = nw, height = nh;
+    }
+    for (int i = 0; i < h; i++) memcpy(bits + (size_t)i * width * 4, pixels + (size_t)i * w * 4, (size_t)w * 4);
+    POINT to{x, y}, corner{0, 0};
+    SIZE size{w, h};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(g_blur, nullptr, &to, &size, dc, &corner, 0, &blend, ULW_ALPHA)) return 0;
+    if (!IsWindowVisible(g_blur)) SetWindowPos(g_blur, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return 1;
+}
+
+void fp_hide() { ShowWindow(g_blur, SW_HIDE); }
+
+// The screen that sinks in. ready: 1 when it can be shown where the pointer is
+int32_t fp_screen_ready() {
+    POINT at;
+    return GetCursorPos(&at) && g_screen->Ready(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), Now());
+}
+
+// One picture of it; waits for the screen's refresh. 0: it can't go on
+int32_t fp_screen_draw(double press, int32_t still) {
+    POINT at;
+    if (GetCursorPos(&at) && g_screen->Draw(at, (float)press, still, Now(), g_blur)) return 1;
+    g_screen->Hide();
+    return 0;
+}
+
+void fp_screen_hide() { g_screen->Hide(); }
+
+// Ready for the next press, or nothing read while nobody is there
+void fp_screen_watch(int32_t on) {
+    if (!on) { if (g_screen->Reading()) g_screen->Pause(); }
+    else if (!g_screen->Reading()) fp_screen_ready();
+}
+
+// Waits until shortly before the screen shows the next picture
+void fp_pace() {
+    static Pace pace;
+    pace.Wait();
+}
+
+// Waits until the mouse is used, or this many milliseconds
+void fp_rest(int32_t ms) { MsgWaitForMultipleObjectsEx(1, &g_wake, (DWORD)ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
+
+}

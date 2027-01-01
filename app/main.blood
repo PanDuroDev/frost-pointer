@@ -14,9 +14,21 @@ struct Input {
     seen: i32
     over_panel: i32
     fullscreen: i32
+    menu: i32
     reload: i32
     quit: i32
-    unused: i32
+}
+
+/// The settings that matter here.
+@repr(C) @derive(Copy)
+struct Wishes {
+    blur_strength: f64
+    blur_length: f64
+    blur_speed: f64
+    blur: i32
+    push_screen: i32
+    press_pointer: i32
+    transitions: i32
 }
 
 extern service Host {
@@ -32,6 +44,11 @@ extern service Host {
     fn tray(pixels: [u8], size: i32) = "fp_tray"
     fn show(pixels: [u8], x: i32, y: i32, w: i32, h: i32) -> i32 = "fp_show"
     fn hide() = "fp_hide"
+    fn wishes(mut out: Wishes) = "fp_wishes"
+    fn screen_ready() -> i32 = "fp_screen_ready"
+    fn screen_draw(press: f64, still: i32) -> i32 = "fp_screen_draw"
+    fn screen_hide() = "fp_screen_hide"
+    fn screen_watch(on: i32) = "fp_screen_watch"
     fn pace() = "fp_pace"
     fn rest(ms: i32) = "fp_rest"
 }
@@ -62,9 +79,11 @@ fn run() needs { Host } {
     give_all(pointers)
     Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0).pixels, 32)
 
-    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, reload: 0, quit: 0, unused: 0 }
+    let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0 }
     Host.poll(mut io)
-    let look = frost.Look.new()
+    let wish = Wishes { blur_strength: 0.5, blur_length: frost.SPAN, blur_speed: 16.0, blur: 1, push_screen: 1, press_pointer: 1, transitions: 1 }
+    Host.wishes(mut wish)
+    let look = frost.Look.new(wish.transitions != 0)
     let spring = frost.Spring { x: 0.0, v: 0.0 }
     let smear = frost.Smear.new()
     let samples: Vec<frost.Sample> = Vec.filled(256, frost.Sample { x: 0.0, y: 0.0, t: 0.0 })
@@ -77,13 +96,16 @@ fn run() needs { Host } {
     let reach: f64 = 0.0
     let pressed = false
     let visible = false
+    let sinking = false
+    let watch_at: f64 = 0.0
 
     while io.quit == 0 {
         let now = io.now
         if io.reload != 0 {
+            Host.wishes(mut wish)
             pointers = paint_all(Host.pointer_px().to_i64())
             give_all(pointers)
-            look = frost.Look.new()
+            look = frost.Look.new(wish.transitions != 0)
             smear = frost.Smear.new()
         }
         let idle = now - io.moved_at
@@ -91,6 +113,7 @@ fn run() needs { Host } {
         // a quick click still goes most of the way in before it comes back
         if io.presses != 0 {
             pressed = true
+            if !sinking && wish.push_screen != 0 && io.over_panel == 0 && io.fullscreen == 0 { sinking = Host.screen_ready() != 0 }
             last = std.f64.max(last, now - 0.016)
         }
         if pressed && io.held == 0 && spring.x > 0.8 { pressed = false }
@@ -100,12 +123,23 @@ fn run() needs { Host } {
         let still = spring.settled(goal)
         if still { spring = frost.Spring { x: goal, v: 0.0 } }
 
+        // the screen sinks in where it is pressed
+        let drew = false
+        if sinking && (io.over_panel != 0 || (still && !pressed)) {
+            sinking = false
+            Host.screen_hide()
+        }
+        if sinking {
+            drew = Host.screen_draw(spring.x, if still { 1 } else { 0 }) != 0
+            sinking = drew
+        }
+
         // motion blur: it takes the place of the pointer while that moves fast
         let blurring = false
-        if idle < 0.1 && io.fullscreen == 0 {
+        if wish.blur != 0 && idle < 0.1 && io.fullscreen == 0 && io.menu == 0 {
             let have = Host.path(mut samples)
-            let speed = frost.recent(samples.view_of()[0..have], now, frost.SPAN, mut path)
-            let from = 16.0 * io.dpi / 2.54
+            let speed = frost.recent(samples.view_of()[0..have], now, wish.blur_length, mut path)
+            let from = wish.blur_speed * io.dpi / 2.54
             // it comes in gently from a quarter of that speed on
             let target = std.f64.clamp((speed - from * 0.25) / from, 0.0, 1.0)
             if !visible {
@@ -119,9 +153,9 @@ fn run() needs { Host } {
             if path.len() > 1 && now - fast_at < 0.03 && look.current >= 0 && io.seen > 0 && io.over_panel == 0 {
                 frost.aim(mut path, io.x, io.y, now)
                 let k = look.current.to_u64()
-                let down = spring.x > 0.5
+                let down = spring.x > 0.5 && wish.press_pointer != 0
                 let id = look.current * 2 + (if down { 1 } else { 0 })
-                let frame = if down { smear.draw(pointers.down[k], id, path, ease) } else { smear.draw(pointers.up[k], id, path, ease) }
+                let frame = if down { smear.draw(pointers.down[k], id, path, ease, wish.blur_length, wish.blur_strength) } else { smear.draw(pointers.up[k], id, path, ease, wish.blur_length, wish.blur_strength) }
                 reach = frame.reach
                 blurring = Host.show(smear.out, frame.x.to_i32(), frame.y.to_i32(), frame.w.to_i32(), frame.h.to_i32()) != 0
             }
@@ -132,7 +166,7 @@ fn run() needs { Host } {
         let moving = false
         if now >= look_at || !still || blurring || visible {
             let seen: i64 = if io.seen < 0 { frost.ABSENT } else { frost.kind_of(io.seen) }
-            let turn = look.step(now, seen, spring.x, blurring)
+            let turn = look.step(now, seen, if wish.press_pointer != 0 { spring.x } else { 0.0 }, blurring)
             if turn.restore >= 0 { give(turn.restore, pointers.up[turn.restore.to_u64()]) }
             match turn.act {
                 .Keep => ()
@@ -154,10 +188,17 @@ fn run() needs { Host } {
             let other = if look.current == frost.ARROW_KIND { 4i64 } else { frost.ARROW_KIND }
             if Host.replaced(frost.shape(other).id, pointers.px.to_i32()) != 0 {
                 give_all(pointers)
-                look = frost.Look.new()
+                look = frost.Look.new(wish.transitions != 0)
             }
         }
-        if moving || blurring || !still {
+        // be ready for the next press, but don't read the desktop while nobody is there
+        if !sinking && now >= watch_at {
+            watch_at = now + 0.3
+            if idle > 15.0 || wish.push_screen == 0 || io.fullscreen != 0 { Host.screen_watch(0) } else if used { Host.screen_watch(1) }
+        }
+        if drew {
+            // that waited for the screen already
+        } else if moving || blurring || !still {
             Host.pace()
         } else {
             Host.rest(if used { 7 } else if idle < 10.0 { 80 } else { 160 })
