@@ -2,8 +2,6 @@
 // New versions from the project's own releases. The program loads the file itself and checks it; the copy that waits for it puts
 // it in place, starts it, and goes back to the old one if the new one does not get as far as showing its pointers.
 
-#include <bcrypt.h>
-#include <winhttp.h>
 #include <winrt/Windows.Data.Json.h>
 
 namespace Updates {

@@ -4,6 +4,7 @@
 #include <windowsx.h>
 using QWORD = unsigned long long;  // the header for raw input wants it
 #include <audiopolicy.h>
+#include <bcrypt.h>
 #include <d2d1_3.h>
 #include <d2d1svg.h>
 #include <d3d11.h>
@@ -20,6 +21,7 @@ using QWORD = unsigned long long;  // the header for raw input wants it
 #include <tlhelp32.h>
 #include <urlmon.h>
 #include <wincodec.h>
+#include <winhttp.h>
 
 // Windows' headers take these words for themselves
 #undef small
