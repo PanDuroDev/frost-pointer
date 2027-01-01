@@ -55,18 +55,22 @@ jobs:
         shell: powershell
         timeout-minutes: 5
         run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
-      - name: Use every tool of the ring
+      - name: Build the Windows test harness
         if: success() || failure()
         timeout-minutes: 8
         run: |
           $libs = 'user32 gdi32 shell32 advapi32 dwmapi ole32 oleaut32 uuid d3d11 dxgi dcomp d2d1 dwrite windowscodecs shlwapi version urlmon runtimeobject'.Split(' ') | ForEach-Object { "-l$_" }
           clang++ -std=c++20 -O2 -fno-access-control -DUNICODE -D_UNICODE -DNOMINMAX -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/tools.cpp -o out/tools.exe "-Wl,/SUBSYSTEM:CONSOLE" "-Wl,/ENTRY:wmainCRTStartup" @libs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          out/tools.exe pictures
-          exit $LASTEXITCODE
       - name: Verify offline release and restart fixtures
+        if: success() || failure()
         shell: powershell
         run: ./tests/update.ps1
+      - name: Exercise the ring and settings with the mouse
+        if: success() || failure()
+        run: |
+          out/tools.exe pictures
+          exit $LASTEXITCODE
       - name: Run all Blood seeds
         run: blood test frost --seeds 0:300
       - name: Smaller pictures
