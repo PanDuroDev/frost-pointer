@@ -230,7 +230,7 @@ class Panel {
             bool some = false;
             for (int i = 0; any && i < n * n; i++) some |= px[i] >> 24;
             ComPtr<ID2D1Bitmap> picture;
-            if (some) above.dc->CreateBitmap({n, n}, px, n * 4, D2D1::BitmapProperties({DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}), &picture);
+            if (some) below.dc->CreateBitmap({n, n}, px, n * 4, D2D1::BitmapProperties({DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}), &picture);
             next.push_back(picture);
             SelectObject(dc, was), DeleteObject(map), DeleteDC(dc);
         }
