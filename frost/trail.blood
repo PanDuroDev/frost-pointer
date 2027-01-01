@@ -58,9 +58,10 @@ pub fn Trail.follow(mut tr: Trail, samples: [Sample], x: f64, y: f64, now: f64, 
     tr.shown = path.len() > 1 && length > 0.5 && now - tr.fast_at < 0.03
     if !tr.shown { return false }
     // at least back to where it was in the picture before, or a fast movement would fall into separate pictures
-    // (pictures never come quite evenly: the longest step counts, and is only slowly forgotten)
-    tr.joined = std.f64.max(moved * 1.1 * std.f64.min(1.0, span / SPAN), tr.joined * (1.0 - toward(dt, 4.0)))
-    tr.reach = std.f64.min(length, std.f64.max(streak(length, size, span) * tr.ease, tr.joined))
+    // (pictures never come quite evenly: a little more than the usual step, so that one that is late changes nothing)
+    let step = moved * std.f64.min(1.0, span / SPAN)
+    tr.joined += (step * 1.1 - tr.joined) * toward(dt, if step * 1.1 > tr.joined { 25.0 } else { 4.0 })
+    tr.reach = std.f64.min(length, std.f64.max(streak(length, size, span) * tr.ease, std.f64.max(step, tr.joined)))
     lead(mut path, tr.vx, tr.vy, tr.sure)
     true
 }
