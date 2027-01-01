@@ -47,7 +47,7 @@ static bool KeyDown(int key) { return GetAsyncKeyState(key) < 0; }
 
 static bool ShortcutHeld() {
     const auto& s = g_settings;
-    return s.menu && KeyDown(VK_CONTROL) == !!(s.menu & kMenuCtrl) && KeyDown(VK_SHIFT) == !!(s.menu & kMenuShift) && KeyDown(VK_MENU) == !!(s.menu & kMenuAlt) && !KeyDown(VK_LWIN) && !KeyDown(VK_RWIN);
+    return !(g_excluded & kNoKeys) && s.menu && KeyDown(VK_CONTROL) == !!(s.menu & kMenuCtrl) && KeyDown(VK_SHIFT) == !!(s.menu & kMenuShift) && KeyDown(VK_MENU) == !!(s.menu & kMenuAlt) && !KeyDown(VK_LWIN) && !KeyDown(VK_RWIN);
 }
 
 // Only there while the keys of the shortcut are held or the ring is open
@@ -62,6 +62,15 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
         LPARAM at = MAKELPARAM(info.pt.x, info.pt.y);
         int button = wp == WM_LBUTTONDOWN || wp == WM_LBUTTONUP ? 1 : wp == WM_RBUTTONDOWN || wp == WM_RBUTTONUP ? 2 : wp == WM_MBUTTONDOWN || wp == WM_MBUTTONUP ? 4 : 0;
         bool down = wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN, open = MenuOpen();
+        int side = HIWORD(info.mouseData) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+        if (wp == WM_XBUTTONDOWN || wp == WM_XBUTTONUP) {
+            int bit = side == VK_XBUTTON1 ? 8 : 16;
+            if (wp == WM_XBUTTONDOWN) {
+                g_eaten &= ~bit;
+                if (LaunchTool(BoundTool(side), info.pt)) { g_eaten |= bit; return 1; }
+            } else if (g_eaten & bit) { g_eaten &= ~bit; return 1; }
+            return CallNextHookEx(nullptr, code, wp, lp);
+        }
         int opener = g_settings.menu & kMenuRight ? 2 : 1;
         double moved = hypot(info.pt.x - g_menuX, info.pt.y - g_menuY);
         if (down) g_eaten &= ~button;  // a release that never came must not cost a later one
@@ -115,7 +124,7 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
 }
 
 static void WatchClicks() {
-    bool wanted = MenuOpen() || g_eaten || (g_settings.menu && (KeyDown(VK_CONTROL) || KeyDown(VK_MENU)));
+    bool wanted = BoundTool(VK_XBUTTON1) >= 0 || BoundTool(VK_XBUTTON2) >= 0 || MenuOpen() || g_eaten || (g_settings.menu && (KeyDown(VK_CONTROL) || KeyDown(VK_MENU)));
     if (wanted && !g_hook) {
         g_hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, GetModuleHandleW(nullptr), 0);
         if (g_menuWindow) PostMessageW(g_menuWindow, MENU_WARM, 0, 0);  // the ring may be wanted in a moment

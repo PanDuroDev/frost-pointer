@@ -108,7 +108,7 @@ static void LoadSettings() {
     s.blurSpeed = num(L"blurFrom", 16, 3, 200);
     s.menuSize = num(L"menuSize", 100, 70, 200) / 100;
     s.white = Setting(L"white", 0);
-    s.ringHide = Setting(L"ringHide", 0) & ~(1 << 1);  // the area stays: an empty ring would be no ring
+    s.ringHide = Setting(L"ringHide", Setting(L"hidden", 0));
     s.menu = Setting(L"menu", kMenuCtrl) & 15;
     s.language = (int)num(L"language", 0, 0, 2);
     g_settings = s;

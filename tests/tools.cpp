@@ -214,6 +214,10 @@ int wmain(int count, wchar_t** args) {
     Sleep(1000);
     printf("screen %dx%d (%ld)\n", GetSystemMetrics(0), GetSystemMetrics(1), changed);
     SaveSetting(L"language", 2);
+    SaveSetting(L"shortcut11", VK_XBUTTON2);
+    SaveSetting(L"shortcut7", 'J');
+    SaveSetting(L"shortcut3", VK_XBUTTON1);
+    Check("invalid shortcuts are ignored", !ValidKey(VK_ESCAPE) && !ValidKey(VK_LBUTTON));
     WriteSites(L"https://youtube.com\nhttps://github.com\n");
 
     std::wstring line = L"\"" + Myself() + L"\" page";
@@ -228,6 +232,62 @@ int wmain(int count, wchar_t** args) {
     WaitFor(5000, [] { return g_ring && g_menuWindow; });
     Sleep(1500);
     POINT at{520, 400};
+
+    // the same tools without the ring
+    Move(at);
+    auto pin = [] {
+        Key(VK_CONTROL, true), Key(VK_MENU, true), Key('J', true);
+        Key('J', false), Key(VK_MENU, false), Key(VK_CONTROL, false);
+    };
+    auto exclude = [&](PCWSTR flags) {
+        WritePrivateProfileStringW(L"apps", AppKey(Myself()).c_str(), flags, SettingsFile().c_str());
+        SendMessageW(g_host, WM_SETTINGCHANGE, 0, 0);
+    };
+    Click(at);
+    Sleep(250);
+    exclude(L"3");
+    pin();
+    Check("app exceptions block keys and effects", EffectsOff() && (g_excluded & kNoKeys) && !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST));
+    Check("the app can use its own shortcut", RegisterHotKey(nullptr, 901, MOD_CONTROL | MOD_ALT, 'J'));
+    UnregisterHotKey(nullptr, 901);
+    exclude(L"1");
+    Check("effects alone can be disabled", EffectsOff() && !(g_excluded & kNoKeys));
+    exclude(nullptr);
+    PauseEffects();
+    Input paused{};
+    fp_poll(&paused);
+    Check("pause suppresses presses and blur", paused.paused && !paused.presses && paused.fullscreen && paused.over_panel);
+    PauseEffects();
+    fp_poll(&paused);
+    Check("resume effects", !paused.paused);
+    pin();
+    Check("shortcut pins the window under the pointer", WaitFor(1500, [&] { return GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST; }) >= 0);
+    pin();
+    Check("shortcut unpins it", WaitFor(1500, [&] { return !(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_TOPMOST); }) >= 0);
+    Mouse(MOUSEEVENTF_XDOWN, 0, 0, XBUTTON1);
+    Mouse(MOUSEEVENTF_XUP, 0, 0, XBUTTON1);
+    Check("side button opens the picker", WaitFor(3000, [] { return FindWindowW(L"FrostPointerColor", nullptr) != nullptr; }) >= 0);
+    Sleep(500);
+    Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
+    Sleep(2000);
+
+    RECT beforeSnap{};
+    GetWindowRect(page, &beforeSnap);
+    Move(at);
+    Mouse(MOUSEEVENTF_XDOWN, 0, 0, XBUTTON2);
+    Mouse(MOUSEEVENTF_XUP, 0, 0, XBUTTON2);
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    Check("second side button fills the left half", WaitFor(2000, [&] {
+        RECT r{};
+        return GetWindowRect(page, &r) && r.left == work.left && r.right == (work.left + work.right) / 2;
+    }) >= 0);
+    MoveWindow(page, beforeSnap.left, beforeSnap.top, beforeSnap.right - beforeSnap.left, beforeSnap.bottom - beforeSnap.top, TRUE);
+    SaveSetting(L"ringHide", 1 << aMini);
+    Check("hide one tool", OpenRing(at) && std::find(g_ring->order.begin(), g_ring->order.end(), aMini) == g_ring->order.end());
+    Click({1200, 700});
+    WaitFor(1500, [] { return !g_ring->shown; });
+    SaveSetting(L"ringHide", 0);
 
     // the ring
     Check("Ctrl and a click open the ring", OpenRing(at), g_ring->target ? Utf8(g_ring->target->name) : "");
@@ -269,6 +329,61 @@ int wmain(int count, wchar_t** args) {
     bool there = WaitFor(4000, [&] { HANDLE f = FindFirstFileW(wanted.c_str(), &found); if (f != INVALID_HANDLE_VALUE) FindClose(f); return f != INVALID_HANDLE_VALUE && IsClipboardFormatAvailable(CF_DIB); }) >= 0;
     Check("a picture of the window is saved and copied", used && there && WaitFor(3000, [] { return g_ring->note == Say().saved; }) >= 0, Utf8(found.cFileName) + ", " + std::to_string(found.nFileSizeLow) + " bytes; " + Said());
     Sleep(1800);
+
+    // edits happen before either copy is made
+    {
+        std::vector<DWORD> pixels{1, 2, 3, 4, 5, 6};
+        int width = 3, height = 2;
+        PictureEditor picture{pixels, width, height};
+        picture.Change(PictureEditor::crop, {1, 0, 3, 2});
+        Check("crop keeps the selected columns", width == 2 && height == 2 && pixels == std::vector<DWORD>{2, 3, 5, 6});
+        picture.Change(PictureEditor::cover, {0, 0, 1, 2});
+        Check("black out removes the pixels", pixels == std::vector<DWORD>{0xFF000000, 3, 0xFF000000, 6});
+        picture.Change(PictureEditor::undo, {});
+        Check("undo restores the crop", pixels == std::vector<DWORD>{2, 3, 5, 6});
+    }
+    ClearClipboard();
+    SaveSetting(L"editPicture", 1);
+    HWND editorWindow = nullptr;
+    Check("open the picture before saving", Use(at, aShot) && WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    if (editorWindow) {
+        SetForegroundWindow(editorWindow);
+        Sleep(300);
+        Shoot(L"picture");
+        Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
+        Check("cancel leaves the clipboard alone", WaitFor(1500, [&] { return !IsWindow(editorWindow); }) >= 0 && !IsClipboardFormatAvailable(CF_DIB));
+    }
+    SaveSetting(L"editPicture", 0);
+    SaveSetting(L"editArea", 1);
+    ClearClipboard();
+    used = Use(at, aArea);
+    Check("choose a region for editing", used && WaitFor(3000, [] { return FindWindowW(L"FrostPointerArea", nullptr) != nullptr; }) >= 0);
+    Sleep(600);
+    Move({300, 250});
+    Mouse(MOUSEEVENTF_LEFTDOWN);
+    Glide({300, 250}, {620, 450});
+    Mouse(MOUSEEVENTF_LEFTUP);
+    editorWindow = nullptr;
+    Check("area opens in the same editor", WaitFor(4000, [&] { return (editorWindow = FindWindowW(L"FrostPointerPicture", nullptr)) != nullptr; }) >= 0);
+    if (editorWindow) {
+        SetForegroundWindow(editorWindow);
+        Sleep(300);
+        Shoot(L"area-picture");
+        Key(VK_RETURN, true), Key(VK_RETURN, false);
+        bool rightSize = false;
+        if (WaitFor(4000, [] { return IsClipboardFormatAvailable(CF_DIB); }) >= 0 && OpenClipboard(nullptr)) {
+            HANDLE data = GetClipboardData(CF_DIB);
+            if (auto* header = (BITMAPINFOHEADER*)GlobalLock(data)) {
+                rightSize = abs(header->biWidth - 320) <= 2 && abs(header->biHeight - 200) <= 2;
+                GlobalUnlock(data);
+            }
+            CloseClipboard();
+        }
+        Check("save copies just the selected area", rightSize);
+    }
+    SaveSetting(L"editArea", 0);
+    Sleep(1800);
+    Check("RGB uses red first", ColorText(0x409CFF, true) == L"rgb(64, 156, 255)");
 
     // a colour
     ClearClipboard();
@@ -500,6 +615,25 @@ int wmain(int count, wchar_t** args) {
         Click(spot(option(L"ringHide") * 20 + aColor)), rest();
         Check("a button of the ring can be left out", still() && g_settings.ringHide == 1 << aColor, std::to_string(g_settings.ringHide));
         Click(spot(option(L"ringHide") * 20 + aColor)), rest();
+        Click(spot(Panel::kPage + 5)), rest();
+        Click(spot(option(L"editArea"))), rest();
+        Check("area editing from Tools", still() && Setting(L"editArea", 0));
+        Click(spot(option(L"editArea"))), rest();
+        Click(spot(option(L"shortcut0"))), rest();
+        Key('K', true), Key('K', false);
+        rest();
+        Check("a shortcut is set in Tools", bindings[aShot] == 'K' && Setting(L"shortcut0", 0) == 'K');
+        Shoot(L"settings-tools");
+        Click(spot(option(L"shortcut0"))), rest();
+        Key(VK_DELETE, true), Key(VK_DELETE, false);
+        rest();
+        Check("a shortcut can be removed", !bindings[aShot] && !Setting(L"shortcut0", 0));
+        Click(spot(Panel::kPage + 6)), rest();
+        Click(spot(option(L"pause"))), rest();
+        Check("pause from Apps", still() && g_paused);
+        Shoot(L"settings-apps");
+        Click(spot(option(L"pause"))), rest();
+        Check("resume from Apps", still() && !g_paused);
         Click(spot(Panel::kPage + 4)), rest();
         Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), rest();
         Shoot(L"settings-light");

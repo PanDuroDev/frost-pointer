@@ -43,8 +43,26 @@ static void SaveSetting(PCWSTR name, int value) {
     SetEvent(g_wake);
 }
 
+static std::wstring KeyLabel(int key, bool ar) {
+    if (!key) return ar ? L"إيقاف" : L"Off";
+    if (key == VK_XBUTTON1) return ar ? L"الزر الجانبي الأول" : L"Mouse back";
+    if (key == VK_XBUTTON2) return ar ? L"الزر الجانبي الثاني" : L"Mouse forward";
+    return std::wstring(L"Ctrl + Alt + ") + (WCHAR)key;
+}
+
+static BOOL CALLBACK CollectApps(HWND w, LPARAM lp) {
+    if (!IsWindowVisible(w) || !GetWindowTextLengthW(w) || (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return TRUE;
+    auto& apps = *(std::vector<std::wstring>*)lp;
+    auto path = PathOf(pid);
+    if (!path.empty() && std::find(apps.begin(), apps.end(), path) == apps.end()) apps.push_back(path);
+    return TRUE;
+}
+
 struct Choice { PCWSTR ar, en; int value; };
-enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes };
+enum { kToggle, kSlider, kPick, kList, kTool, kStart, kButton, kTry, kShapes, kBinding, kPause, kException };
 struct Row {
     int kind;
     PCWSTR key, ar, en, arMore = nullptr, enMore = nullptr;
@@ -98,6 +116,36 @@ static const std::vector<Page>& Pages() {
                 {kButton, L"home", L"صفحة المشروع والتحديثات", L"Project page and updates", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"فتح", L"Open", 0}}},
                 {kButton, L"reset", L"إرجاع كل الإعدادات لأصلها", L"Put all settings back", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إرجاع", L"Reset", 0}}},
                 {kButton, L"quit", L"إغلاق البرنامج", L"Close the program", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"إغلاق", L"Quit", 0}}}}}}},
+        {L"الأدوات", L"Tools", 0x008C85, "M4 6 H20 V18 H4 Z M8 10 H9 M12 10 H13 M16 10 H17 M8 14 H16", {
+            {L"التصوير والألوان", L"Captures and colors", {
+                {kToggle, L"editPicture", L"تحرير لقطة النافذة أو الشاشة", L"Edit window and screen captures"},
+                {kToggle, L"editArea", L"تحرير لقطة المنطقة", L"Edit area captures", L"بدلاً من أداة ويندوز", L"Use Frost instead of Snipping Tool"},
+                {kToggle, L"rgb", L"نسخ اللون بصيغة RGB", L"Copy colors as RGB"}}},
+            {L"الاختصارات", L"Shortcuts", {
+                {kBinding, L"shortcut0", L"", L"", L"اضغط حرفًا أو رقمًا أو زرًا جانبيًا، والحذف للإلغاء", L"Press a letter, digit or side button. Delete clears.", 0},
+                {kBinding, L"shortcut1", L"", L"", nullptr, nullptr, 1},
+                {kBinding, L"shortcut2", L"", L"", nullptr, nullptr, 2},
+                {kBinding, L"shortcut3", L"", L"", nullptr, nullptr, 3},
+                {kBinding, L"shortcut4", L"", L"", nullptr, nullptr, 4},
+                {kBinding, L"shortcut5", L"", L"", nullptr, nullptr, 5},
+                {kBinding, L"shortcut6", L"", L"", nullptr, nullptr, 6},
+                {kBinding, L"shortcut7", L"", L"", nullptr, nullptr, 7},
+                {kBinding, L"shortcut8", L"", L"", nullptr, nullptr, 8},
+                {kBinding, L"shortcut9", L"", L"", nullptr, nullptr, 9},
+                {kBinding, L"shortcut10", L"", L"", nullptr, nullptr, 10},
+                {kBinding, L"shortcut11", L"", L"", nullptr, nullptr, 11},
+                {kBinding, L"shortcut12", L"", L"", nullptr, nullptr, 12},
+                {kBinding, L"shortcut13", L"", L"", nullptr, nullptr, 13},
+            }},
+        }},
+        {L"التطبيقات", L"Apps", 0xE08034, "M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z", {
+            {L"كل التطبيقات", L"All apps", {
+                {kPause, L"pause", L"إيقاف التأثيرات مؤقتًا", L"Pause effects", L"حتى استئنافها أو إعادة التشغيل", L"Until resumed or restarted"}}},
+            {L"أثناء نشاط التطبيق", L"While this app is active", {
+                {kButton, L"app", L"اختر تطبيقًا مفتوحًا", L"Select a running app", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"اختيار", L"Choose", 0}}},
+                {kException, L"effectsOff", L"تعطيل التأثيرات", L"Disable effects", nullptr, nullptr, kNoEffects},
+                {kException, L"keysOff", L"تعطيل الاختصارات والقائمة", L"Disable shortcuts and ring", nullptr, nullptr, kNoKeys}}},
+        }},
     };
     return all;
 }
@@ -109,6 +157,30 @@ class Panel {
     struct Spot { int id; float x, y, w, h; };
 
     HWND window = nullptr, glass = nullptr;
+    int listening = -1, excluded = 0;
+    std::wstring selectedApp;
+
+    void ChooseApp() {
+        std::vector<std::wstring> apps;
+        EnumWindows(CollectApps, (LPARAM)&apps);
+        std::sort(apps.begin(), apps.end());
+        HMENU menu = CreatePopupMenu();
+        if (apps.empty()) AppendMenuW(menu, MF_GRAYED, 0, ar ? L"لا توجد تطبيقات مفتوحة" : L"No open apps");
+        for (size_t i = 0; i < apps.size(); i++)
+            AppendMenuW(menu, apps[i] == selectedApp ? MF_CHECKED : MF_STRING, i + 1, apps[i].c_str());
+        POINT at;
+        GetCursorPos(&at);
+        int got = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0), at.x, at.y, 0, window, nullptr);
+        DestroyMenu(menu);
+        if (got) selectedApp = apps[got - 1], excluded = Exceptions(selectedApp);
+    }
+
+    void Assign(int key) {
+        if (!SendMessageW(g_host, FP_BIND, listening, key))
+            MessageBoxW(window, ar ? L"الاختصار غير متاح" : L"Shortcut unavailable", L"Frost Pointer", MB_ICONWARNING);
+        listening = -1;
+        dirty = true;
+    }
     HDC memory = nullptr;
     HBITMAP section = nullptr;
     HGDIOBJ old = nullptr;
@@ -138,7 +210,7 @@ class Panel {
 
     int Value(const Row& r) {
         auto it = values.find(r.key);
-        return it != values.end() ? it->second : values[r.key] = Setting(r.key, r.standard);
+        return it != values.end() ? it->second : values[r.key] = r.kind == kTool ? g_settings.ringHide : Setting(r.key, r.standard);
     }
     void Put(const Row& r, int value, bool now = true) {
         if (Value(r) != value) values[r.key] = value, dirty = true, tryAt = Now();
@@ -316,7 +388,7 @@ class Panel {
             case kShapes: return 104;
             case kTry: return 132;
             case kList: return 40.f * r.choices.size();
-            case kTool: return 42.f * (aCount - 2);
+            case kTool: return 42.f * aCount;
         }
         return r.arMore ? 58 : 46;
     }
@@ -369,16 +441,25 @@ class Panel {
                 if (i) Separator(x, y, w);
                 bool usable = true;
                 if (r.needs) for (auto& o : p.groups) for (auto& q : o.rows) if (!wcscmp(q.key, r.needs)) usable = Value(q);
+                if (r.kind == kException) usable = !selectedApp.empty();
                 float faint = usable ? 1 : .4f;
                 // what it is, at the start of the row; what it is set to, at its end
                 float names = r.kind == kSlider || r.kind == kPick ? w * .36f : w - 110, tx = ar ? x + w - 16 - names : x + 16;
-                if (r.arMore) {
+                if (r.kind == kBinding) {
+                    PCWSTR layout[] = {ar ? L"النصف الأيسر" : L"Left half", ar ? L"النصف الأيمن" : L"Right half", ar ? L"توسيط النافذة" : L"Center window"};
+                    Text(below, r.standard < aCount ? Say().action[r.standard] : layout[r.standard - aCount], tx, y, names - 46, r.arMore ? 34 : h, 13, c.text, false);
+                    if (r.arMore) Text(below, ar ? r.arMore : r.enMore, tx, y + 31, names - 46, 18, 11, c.soft, false);
+                } else if (!wcscmp(r.key, L"app") && !selectedApp.empty()) {
+                    Text(below, PathFindFileNameW(selectedApp.c_str()), tx, y, names, h, 13, c.text, false);
+                } else if (r.arMore) {
                     Text(below, ar ? r.ar : r.en, tx, y + 9, names, 20, 13, c.text, false, 0, faint);
                     Text(below, ar ? r.arMore : r.enMore, tx, y + 29, names, 18, 11, c.soft, false, 0, faint);
                 } else if (*r.en) Text(below, ar ? r.ar : r.en, tx, y, names, h, 13, c.text, false, 0, faint);
                 auto end = [&](float wide) { return ar ? x + 16 : x + w - 16 - wide; };
                 switch (r.kind) {
                     case kToggle: Toggle(id, Value(r), end(48), mid - 12, faint, usable); break;
+                    case kPause: Toggle(id, g_paused, end(48), mid - 12, 1, true); break;
+                    case kException: Toggle(id, excluded & r.standard, end(48), mid - 12, faint, usable); break;
                     case kStart: Toggle(id, starts, end(48), mid - 12, 1, true); break;
                     case kPick: Pick(id, r, end(w * .52f), mid - 14, w * .52f, 28, faint); break;
                     case kSlider: {
@@ -404,7 +485,6 @@ class Panel {
                     case kTool: {
                         int n = 0;
                         for (int a = 0; a < aCount; a++) {
-                            if (a == aClose || a == aArea) continue;  // one button has to stay
                             float ry = y + n * 42, sx = ar ? x + w - 28 : x + 28;
                             if (n++) Separator(x, ry, w);
                             Sign(below, Glyph(a, false, dark ? EDGE : "#1B1B1F"), sx, ry + 21, .8f);
@@ -413,11 +493,13 @@ class Panel {
                         }
                         break;
                     }
-                    case kButton: {
+                    case kBinding: case kButton: {
                         bool red = !wcscmp(r.key, L"quit"), sure = !wcscmp(r.key, L"reset") && Now() - sureAt < 4;
-                        float bw = 92, bx = end(bw), press = At(id + 5000, pressed == id ? 1.f : 0.f), over = At(id + 7000, Over(id) ? 1.f : 0.f), z = Shown(mid - 14, 28);
+                        float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + 5000, pressed == id ? 1.f : 0.f), over = At(id + 7000, Over(id) ? 1.f : 0.f), z = Shown(mid - 14, 28);
                         if (z > .05f) high.push_back(Piece(bx - 2 * press, mid - 14 * z - press, bw + 4 * press, 28 * z + 2 * press, 14 * z + press, red || sure ? 0xFF453A : dark ? 0x74747E : 0xFFFFFF, (dark ? .45f : .72f) + .25f * over - .5f * press));
-                        Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
+                        if (r.kind == kBinding)
+                            Text(above, listening == r.standard ? ar ? L"اضغط الآن…" : L"Press now…" : KeyLabel(bindings[r.standard], ar), bx, mid - 14, bw, 28, 12, listening == r.standard ? 0x0A84FF : c.text, true, 1, z);
+                        else Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
                         Hot(id, bx, mid - 14, bw, 28);
                         break;
                     }
@@ -647,14 +729,30 @@ class Panel {
             case kStart: StartWithWindows(!starts), starts = StartsWithWindows(); break;
             case kPick: case kList: Put(*r, r->choices[k].value); break;
             case kTool: Put(*r, Value(*r) ^ 1 << k); break;
+            case kPause: PauseEffects(); break;
+            case kBinding: listening = r->standard; break;
+            case kException:
+                if (!selectedApp.empty()) {
+                    int flags = excluded ^ r->standard;
+                    if (WritePrivateProfileStringW(L"apps", AppKey(selectedApp).c_str(), flags ? std::to_wstring(flags).c_str() : nullptr, SettingsFile().c_str()))
+                        excluded = flags;
+                    else MessageBoxW(window, Say().failed, L"Frost Pointer", MB_ICONWARNING);
+                }
+                break;
             case kButton:
-                if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
+                if (!wcscmp(r->key, L"app")) ChooseApp();
+                else if (!wcscmp(r->key, L"home")) ShellExecuteW(nullptr, L"open", kHome, nullptr, nullptr, SW_SHOWNORMAL);
                 else if (!wcscmp(r->key, L"quit")) Quit();
                 else if (Now() - sureAt > 4) sureAt = Now();  // asks once more
                 else {
                     sureAt = -10;
                     for (auto& p : Pages()) for (auto& g : p.groups) for (auto& o : g.rows)
                         if (o.kind != kStart && o.kind != kButton && o.kind != kTry && o.kind != kShapes) WritePrivateProfileStringW(L"frost", o.key, nullptr, SettingsFile().c_str());
+                    for (int i = 0; i < kTools; i++) SendMessageW(g_host, FP_BIND, i, 0);
+                    WritePrivateProfileStringW(L"frost", L"hidden", nullptr, SettingsFile().c_str());
+                    WritePrivateProfileStringW(L"apps", nullptr, nullptr, SettingsFile().c_str());
+                    if (g_paused) PauseEffects();
+                    selectedApp.clear(), excluded = 0;
                     values.clear();
                     LoadSettings(), Theme();
                     g_reload = g_wishes = g_screenChanged = true;
@@ -674,6 +772,7 @@ class Panel {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         switch (message) {
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+                listening = -1;
                 SetCapture(window);
                 GetWindowRect(window, &held);
                 // where it was pressed, not where the mouse has got to since
@@ -740,12 +839,21 @@ class Panel {
                 SetCursor(LoadCursorW(nullptr, e == 3 || e == 12 ? IDC_SIZENWSE : e == 6 || e == 9 ? IDC_SIZENESW : e & 5 ? IDC_SIZEWE : e ? IDC_SIZENS : !e && Find(p) && Find(p) != kOption + 90 ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
+            case WM_XBUTTONDOWN:
+                if (listening >= 0) { Assign(HIWORD(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2); return TRUE; }
+                break;
             case WM_KEYDOWN:
+                if (listening >= 0) {
+                    if (wp == VK_ESCAPE) listening = -1, dirty = true;
+                    else if (wp == VK_DELETE || wp == VK_BACK) Assign(0);
+                    else if (wp >= '0' && ValidKey((int)wp)) Assign((int)wp);
+                    return 0;
+                }
                 if (wp == VK_ESCAPE || (wp == 'W' && GetKeyState(VK_CONTROL) < 0)) Leave(true);
                 else if (wp == 'M' && GetKeyState(VK_CONTROL) < 0) Leave(false);
                 else if (wp == VK_UP || wp == VK_DOWN) Turn(page + (wp == VK_DOWN ? 1 : -1));
                 return 0;
-            case WM_ACTIVATE: active = LOWORD(wp) != WA_INACTIVE, dirty = true; return 0;
+            case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE) listening = -1; active = LOWORD(wp) != WA_INACTIVE, dirty = true; return 0;
             case WM_SYSCOMMAND:
                 if ((wp & 0xFFF0) == SC_MINIMIZE && !IsIconic(window)) { Leave(false); return 0; }
                 if ((wp & 0xFFF0) == SC_MAXIMIZE) { Zoom(); return 0; }
