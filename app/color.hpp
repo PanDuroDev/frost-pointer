@@ -56,7 +56,7 @@ class ColorPicker {
         drops.clear();
         float r = ((color >> 16) & 255) / 255.f, g = ((color >> 8) & 255) / 255.f, b = (color & 255) / 255.f;
         if (lens > 1) {
-            drops.push_back({0, 0, 0, 0, 0, 0, lens, .75f + 7 * (1 - Smooth(t / .24)) + 5 * away, {r, g, b, .8f}, 0, 0, lens, lens});
+            drops.push_back({0, 0, 0, 0, 0, 0, lens, .75f + 7 * (1 - Smooth(t / .24)) + 5 * away, {r, g, b, .7f}, 0, 0, lens, lens});
             float inside = lens * kInside / kLens, cell = 2 * inside / kCells, seen = Smooth((t - .08) / .2) * (1 - Smooth((gone - .06) / .12));
             ComPtr<ID2D1EllipseGeometry> circle;
             easel.d2d->CreateEllipseGeometry({{0, 0}, inside, inside}, &circle);
@@ -81,7 +81,7 @@ class ColorPicker {
         }
         if (fall > .01f) {
             float x = lagX, y = side * (kDown * fall) + lagY, high = 9 + 7 * Smooth(fall), half = high + (52 - high) * wide, move = std::min(hypotf(lagX, lagY) * .12f, 3.f);
-            drops.push_back({0, 0, 0, 0, 0, 0, high, .75f + move + 4 * (1 - Smooth(t / .5)), {.03f, .03f, .045f, .64f}, x, y, half, high});
+            drops.push_back({0, 0, 0, 0, 0, 0, high, .75f + move + 4 * (1 - Smooth(t / .5)), {.03f, .03f, .045f, .0f}, x, y, half, high});
             float seen = Smooth((wide - .6f) / .4f);
             if (seen > .01f) {
                 WCHAR hex[12];
@@ -89,12 +89,13 @@ class ColorPicker {
                 dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), seen), nullptr);
                 dc->FillEllipse({{x - 35, y}, 7, 7}, easel.Ink(color));
                 dc->DrawEllipse({{x - 35, y}, 7, 7}, easel.Ink(0xFFFFFF), 1.2f);
-                easel.Text(hex, {x - 26, y - 16, x + 48, y + 15}, 14, 0xFFFFFF, true, 1, false);
+                easel.Text(hex, {x - 26, y - 16, x + 48, y + 15}, 14, g_settings.theme == 1 ? 0x1B1B1F : 0xFFFFFF, true, 1, false);
                 dc->PopLayer();
             }
         }
         if (!easel.End(marks.data())) return false;
         liquid.Behind(behind.data());
+        liquid.light.tone = g_settings.theme == 1, liquid.light.amount = GlassAmount();
         if (!liquid.Draw(drops, marks.data(), dpi, 5.5f, 0, 0, 1, out)) return false;
         POINT to{p.x - size / 2, p.y - size / 2}, from{};
         SIZE s{size, size};

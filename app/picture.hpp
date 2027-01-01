@@ -69,10 +69,11 @@ class PictureRoom {
     int gw = 0, gh = 0;
     POINT from{}, to{};
     bool dragging = false;
-    int hover = 0, pressed = 0;
+    int hover = 0, pressed = 0, lit_ = 0;
     std::map<int, Bounce> grow;
     Easel easel;
     Liquid liquid;
+    Shine shine;
     std::vector<BYTE> marks, behind;
     double bornAt = Now(), last = 0;
 
@@ -200,7 +201,7 @@ class PictureRoom {
         if (!easel.End(marks.data())) return false;
         liquid.Behind(behind.data());
         float half = BarW() / 2;
-        std::vector<Drop> one{{0, 0, 0, 0, 0, 0, 24, .75f, {.12f, .12f, .15f, .5f}, kShade + half - gw / dpi / 2, kShade + kBarH / 2 - gh / dpi / 2, half, kBarH / 2}};
+        std::vector<Drop> one{{0, 0, 0, 0, 0, 0, 24, .75f, {0, 0, 0, 0}, kShade + half - gw / dpi / 2, kShade + kBarH / 2 - gh / dpi / 2, half, kBarH / 2}};
         if (!liquid.Draw(one, marks.data(), dpi, 3, 0, 0, 1, (BYTE*)bits[1])) return false;
         Show(1, bar, at.x, at.y, gw, gh);
         return true;
@@ -304,7 +305,16 @@ class PictureRoom {
             float dt = (float)std::clamp(now - last, .001, .034);
             last = now;
             bool more = now - bornAt < .2, moves = false;
-            for (auto& t : Tools()) moves |= grow[t.id].Step(hover == t.id ? pressed == t.id ? .5f : 1.f : 0.f, dt);
+            for (auto& t : Tools()) moves |= grow[t.id].Step(hover == t.id || pressed == t.id, dt);
+            POINT at, corner = BarAt();
+            GetCursorPos(&at);
+            float px = (at.x - corner.x - gw / 2.f) / dpi, py = (at.y - corner.y - gh / 2.f) / dpi, high = kShade + kBarH / 2 - gh / dpi / 2;
+            if (int now_ = bar && pressed ? pressed : 0; now_ != lit_) {
+                if (now_) shine.Press(liquid.light, px, py, 0, high, 40, 40);
+                else shine.Release();
+                lit_ = now_;
+            }
+            moves |= shine.Aim(hover != 0, px, py, dt) | shine.Step(liquid.light, dt);
             if (dirty || more) DrawPicture();
             if (glass && (dirty || more || moves)) DrawBar();
             bool was = dirty || more || moves;

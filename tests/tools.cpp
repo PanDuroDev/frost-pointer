@@ -377,6 +377,22 @@ int wmain(int count, wchar_t** args) {
     Move(ButtonOf(aColor));
     Sleep(400);
     Shoot(L"ring-hover");
+    Check("the light on the glass follows the pointer", g_ring->liquid.light.aim > .9f && fabsf(g_ring->liquid.light.aimX * g_ring->scale + g_ring->middle.x - ButtonOf(aColor).x) < 12);
+    {
+        // black text on white, a flat white page and a dark one
+        std::vector<DWORD> white(200 * 200, 0xFFFFFFFF), black(200 * 200, 0xFF101014), text = white;
+        for (int i = 0; i < 200 * 200; i++) if (i % 200 % 6 < 2 && i / 200 % 12 < 8) text[i] = 0xFF000000;
+        auto seen = [](const std::vector<DWORD>& px, int want = 0) {
+            Sight s;
+            Light l;
+            s.Read(px.data(), 200, 200, {0, 0, 200, 200});
+            s.Step(l, want, 0);
+            return l;
+        };
+        Check("glass is light over a light page and dark over a dark one", seen(white).tone == 1 && seen(black).tone == 0);
+        Check("or as it is set", seen(white, 2).tone == 0 && seen(black, 1).tone == 1);
+        Check("over text it covers more", seen(text).veil > .1f && seen(white).veil == 0);
+    }
     static Sound sound;
     g_ring->target->sound.assign(1, ComPtr<ISimpleAudioVolume>(&sound));
     Move(at);

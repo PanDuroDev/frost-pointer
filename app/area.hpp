@@ -3,12 +3,22 @@
 
 struct Bounce {  // a spring that goes a little too far
     float x = 0, v = 0;
-    bool Step(float to, float dt, float stiff = 520, float damp = 27) {
+    // how glass swells below the pointer; kSwell goes the other way, a little slower, so that it wobbles like a drop
+    bool Step(float to, float dt, float stiff = 289, float damp = 14.3f) {
         for (int i = 0; i < 4; i++) v += ((to - x) * stiff - v * damp) * dt / 4, x += v * dt / 4;
-        if (fabsf(to - x) < .002f && fabsf(v) < .02f) { bool was = x != to; x = to, v = 0; return was; }
+        if (fabsf(to - x) < .004f && fabsf(v) < .05f) { bool was = x != to; x = to, v = 0; return was; }
         return true;
     }
+    // The way glass moves: it swells below the pointer, wider and higher out of step, so that it wobbles like a drop; it grows with a press;
+    // what has been chosen slides to its place; and what is pulled follows and swings back
+    bool Swell(float to, float dt) { return Step(to, dt, 144, 8.2f); }
+    bool Press(float to, float dt) { return Step(to, dt, 256, 19.2f); }
+    bool Slide(float to, float dt) { return Step(to, dt, 196, 21); }
+    bool Pulled(float to, bool held, float dt) { return held ? Step(to, dt, 1218, 70) : Step(to, dt, 158, 14.6f); }
 };
+
+// How far glass gives way to a pull: further and further, but ever less
+static float Give(float by, float most) { return by < 0 ? -Give(-by, most) : (1 - 1 / (by * .55f / most + 1)) * most; }
 
 ////////////////////////////////////////////////////////////////////////////////
 // A still picture of the screen on which an area is drawn with the mouse: a drop that is pulled out into a clear pane of glass
@@ -120,7 +130,7 @@ struct AreaGlass {
                 UnionRect(&now_, &now_, &one);
             };
             add(x, y, hw, hh, 12, .75f + 5 * away, {0, 0, 0, -1});  // clear
-            add(bx, by, badge, badge, 15, .75f + 4 * (1 - room), {.03f, .03f, .045f, .84f});
+            add(bx, by, badge, badge, 15, .75f + 4 * (1 - room), {.03f, .03f, .045f, .3f});
         }
         bool whole = dim != s.dim;
         IntersectRect(&now_, &now_, &all);

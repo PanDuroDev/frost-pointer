@@ -43,7 +43,10 @@ class RingMenu {
     std::vector<int> order;  // the buttons that are there, clockwise
     float step = 1, where[aCount]{}, goal[aCount]{};
     double bornAt[aCount]{};
-    Bounce lift[aCount], push[aCount], lit[aCount];
+    Bounce lift[aCount], wide[aCount], push[aCount], lit[aCount], pullX, pullY;
+    int pulling = -1;
+    Shine shine;
+    Sight sight;
     POINT middle{}, start{};
     double openedAt = 0, closedAt = -10, noteAt = -10, volumeAt = -10, usedAt = 0, pressedAt = 0, labelAt = 0, last = 0;
     bool open = false, waiting = false, moved = false, dirty = true;
@@ -51,7 +54,7 @@ class RingMenu {
     double bandAt = -10, bandGone = -10;
     std::vector<Site> sites;
     std::vector<ComPtr<ID2D1Bitmap>> faces;
-    Bounce siteLift[kMostSites + 1], sitePush[kMostSites + 1];
+    Bounce siteLift[kMostSites + 1], siteWide[kMostSites + 1], sitePush[kMostSites + 1];
     int siteHover = -1, sitePressed = -1, siteChosen = -1, armed = -1, sitesSeen = 0;
     float pillDown = 0;
     int hover = -1, pressed = -1, chosen = -1;
@@ -100,6 +103,10 @@ class RingMenu {
         memory = nullptr, section = nullptr, old = nullptr, bits = nullptr, size = 0;
         behind.clear();
     }
+
+    // What is written on the glass: white on dark glass, black on light glass
+    bool Black() const { return liquid.light.tone > .5f; }
+    UINT32 Fore() const { return Black() ? 0x1B1B1F : 0xFFFFFF; }
 
     ID2D1SolidColorBrush* Paint(UINT32 rgb, float alpha) {
         brush->SetOpacity(1);
@@ -178,6 +185,7 @@ class RingMenu {
         (show ? bandAt : bandGone) = Now();
         siteHover = sitePressed = armed = -1;
         for (auto& b : siteLift) b = {};
+        for (auto& b : siteWide) b = {};
         for (auto& b : sitePush) b = {};
         dirty = true;
     }
@@ -275,9 +283,8 @@ class RingMenu {
         if (speed > .05f) dirty = true;
         fastest = std::max(fastest, mist / 12);
         white = std::clamp(white, 0.f, 1.f);
-        float strong = .64f + (color == 0xFFFFFF ? .28f : .3f) * white;
         drops.push_back({s.a, s.r, s.size, std::clamp(s.form, 0.f, 1.f), thick, half, corner, .75f + mist,
-                         {.03f + ((color >> 16 & 255) / 255.f - .03f) * white, .03f + ((color >> 8 & 255) / 255.f - .03f) * white, .045f + ((color & 255) / 255.f - .045f) * white, strong}, 0, 0, 0, 0});
+                         {(color >> 16 & 255) / 255.f, (color >> 8 & 255) / 255.f, (color & 255) / 255.f, (color == 0xFFFFFF ? .14f : .82f) * white}, 0, 0, 0, 0});
     }
 
     // The label: a drop that falls from the ring and spreads
@@ -294,15 +301,15 @@ class RingMenu {
         if (fabsf(want - pillWidth) > .3f) pillWidth += (want - pillWidth) * .3f, dirty = true;
         else pillWidth = want;
         float spread = Smooth((fall - .35f) / .65f), at = from + (kPill + pillDown - from) * (fall < 1 ? Overshoot(fall) : 1), h = 9 + 9 * Smooth(fall * 2.5f), w = h + (pillWidth / 2 - h) * spread, misty = fall < 1 ? 5 * (1 - fall) : 0;
-        drops.push_back({0, 0, 0, 0, 0, 0, h, .75f + misty, {.03f, .03f, .045f, .62f}, 0, at, w, h});
+        drops.push_back({0, 0, 0, 0, 0, 0, h, .75f + misty, {0, 0, 0, 0}, 0, at, w, h});
         textAlpha *= Smooth((spread - .55f) / .45f);
         if (textAlpha <= .01f) return;
         float x = kHalf - w, y = kHalf + at;
         dc->PushAxisAlignedClip({x + 6, y - h, x + 2 * w - 6, y + h}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         float left = kHalf - want / 2, markX = arabic ? left + want - 16 - 9 : left + 16 + 9, textX = arabic ? left + 16 : left + 16 + mark;
-        if (glyph >= 0) DrawGlyph(glyph, false, false, markX, y, .8f, textAlpha);
+        if (glyph >= 0) DrawGlyph(glyph, false, Black(), markX, y, .8f, textAlpha);
         else if (mark) dc->DrawBitmap(icon.Get(), D2D1::RectF(markX - 9, y - 9, markX + 9, y + 9), textAlpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-        dc->DrawTextLayout({textX - m.left, y - m.height / 2 - .5f}, layout.Get(), Paint(0xFFFFFF, textAlpha));
+        dc->DrawTextLayout({textX - m.left, y - m.height / 2 - .5f}, layout.Get(), Paint(Fore(), textAlpha));
         dc->PopAxisAlignedClip();
     }
 
@@ -317,11 +324,11 @@ class RingMenu {
         float home = from ? remainderf(where[aMute], 6.2831853f) : 0, there = Smooth(v), half = .1f + 1.75f * v, a = home * (1 - there), r = kMiddle + ((outside ? kSiteOut + 24 : kOuter + 24) - kMiddle) * Smooth(v * 1.8f);
         float mist = .75f + std::min(fabsf(v - before) * 60, 9.f);
         fastest = std::max(fastest, (mist - .75f) / 12);
-        drops.push_back({a, r, 0, 1, 10, half, 9.8f, mist, {.03f, .03f, .045f, .8f}, 0, 0, 0, 0});
+        drops.push_back({a, r, 0, 1, 10, half, 9.8f, mist, {0, 0, 0, 0}, 0, 0, 0, 0});
         float first = a - half + .17f, last = a + half - .17f, at = first + (last - first) * std::clamp(levelShown, 0.f, 1.f), seen = Smooth((v - .5f) / .4f), moves = std::max(0.f, knob.x), rush = std::min(fabsf(level - levelShown) * 2.2f, .22f);
         if (last <= first || seen <= .01f) return;
-        Arc(r, first - .05f, last + .05f, 5, Paint(0xFFFFFF, .24f * seen));
-        Arc(r, first - .05f, at, 5, Paint(0xFFFFFF, .97f * seen));
+        Arc(r, first - .05f, last + .05f, 5, Paint(Fore(), .2f * seen));
+        Arc(r, first - .05f, at, 5, Paint(Black() ? 0x3291FF : 0xFFFFFF, .97f * seen));
         // drawn out a little by its own speed
         liquid.knob = {r * sinf(at), -r * cosf(at), (15 + 5.5f * moves) * (1 + rush) * seen, (9.5f + 4.5f * moves) * (1 - rush * .4f) * seen, cosf(at), sinf(at), std::min(moves, 1.f), 0};
     }
@@ -380,22 +387,25 @@ class RingMenu {
         if (now - editBad < .25) editSeen = g_viewVersion;
         else if (g_viewVersion != editSeen) bad = 0;  // typing goes on
         f.x += sinf(shakes * 19) * 8 * (1 - shakes) * (editBad > 0);
-        drops.push_back({0, 0, 0, 0, 0, 0, f.h, mist, {.03f + .55f * bad, .03f + .05f * bad, .045f + .04f * bad, .66f + .1f * bad}, f.x, f.y, f.w, f.h});
+        drops.push_back({0, 0, 0, 0, 0, 0, f.h, mist, {1, .27f, .23f, .6f * bad}, f.x, f.y, f.w, f.h});
         float end = f.x + (arabic ? -1 : 1) * (f.w - f.h), clear = Smooth((f.apart - .4f) / .6f);
         for (int i = 0; i < 2 && f.apart > .01f; i++) {
-            float lit = std::clamp(editLift[i].x, 0.f, 1.f), r = (kFieldHigh + 1.5f * editLift[i].x - 2.5f * editPush[i].x) * (.6f + .4f * std::min(f.apart, 1.f)), x = end + (FieldSide(i) - end) * f.apart;
+            float lit = std::clamp(editLift[i].x, 0.f, 1.f), r = (kFieldHigh + 1.5f * editLift[i].x + 1.4f * editPush[i].x) * (.6f + .4f * std::min(f.apart, 1.f)), x = end + (FieldSide(i) - end) * f.apart;
             bool red = i == 1;
-            drops.push_back({0, 0, 0, 0, 0, 0, r, mist, {.03f + (red ? .97f : .97f) * lit, .03f + (red ? .24f : .97f) * lit, .045f + (red ? .185f : .955f) * lit, .62f + .24f * lit}, x, f.y, r, r});
-            DrawGlyph(i ? aClose : aCount, false, lit > .5f && !red, kHalf + x, kHalf + f.y, .85f - .1f * editPush[i].x, clear);
+            drops.push_back({0, 0, 0, 0, 0, 0, r, mist, {1, red ? .27f : 1, red ? .23f : 1, (red ? .82f : .14f) * lit}, x, f.y, r, r});
+            DrawGlyph(i ? aClose : aCount, false, Black() && !(red && lit > .5f), kHalf + x, kHalf + f.y, .85f + .05f * editPush[i].x, clear);
         }
         // what has been typed
         float inside = Smooth((f.w - 110) / 40);
         if (inside <= .01f) return;
         std::lock_guard hold(g_view.lock);
-        if (fieldSeen != g_viewVersion && g_view.w > 0) {
-            fieldSeen = g_viewVersion;
+        if ((fieldSeen != g_viewVersion || fieldBlack != Black()) && g_view.w > 0) {
+            fieldSeen = g_viewVersion, fieldBlack = Black();
+            // it is written in white: black on light glass, but what is selected keeps its colour
+            std::vector<DWORD> written((const DWORD*)g_view.pixels.data(), (const DWORD*)g_view.pixels.data() + (size_t)g_view.w * g_view.h);
+            if (fieldBlack) for (auto& c : written) if ((c & 255) == (c >> 8 & 255) && (c & 255) == (c >> 16 & 255)) c = (c & 0xFF000000) | (c >> 24) * 27 / 255 * 0x10101;
             typed.Reset();
-            dc->CreateBitmap({(UINT32)g_view.w, (UINT32)g_view.h}, g_view.pixels.data(), g_view.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &typed);
+            dc->CreateBitmap({(UINT32)g_view.w, (UINT32)g_view.h}, written.data(), g_view.w * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &typed);
         }
         float left = kHalf + f.x - (kFieldHalf - kFieldButton) + 18, right = kHalf + f.x + (kFieldHalf - kFieldButton) - 18;
         dc->PushAxisAlignedClip({kHalf + f.x - f.w + 8, kHalf + f.y - f.h, kHalf + f.x + f.w - 8, kHalf + f.y + f.h}, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -407,13 +417,13 @@ class RingMenu {
                 if (arabic) words->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
                 words->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 words->SetFontSize(13, {0, (UINT32)text.size()});
-                dc->DrawTextLayout({left, kHalf + f.y - kFieldHigh - .5f}, words.Get(), Paint(0xFFFFFF, inside * (bad > .01f ? bad : .6f)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                dc->DrawTextLayout({left, kHalf + f.y - kFieldHigh - .5f}, words.Get(), Paint(Fore(), inside * (bad > .01f ? bad : .6f)), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
         if (ready && bad <= .99f) {
             float x = (roundf(left * scale)) / scale, y = roundf((kHalf + f.y) * scale - g_view.h / 2.f) / scale;
             dc->DrawBitmap(typed.Get(), D2D1::RectF(x, y, x + g_view.w / scale, y + g_view.h / scale), inside * (1 - bad), D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-            if (edit && g_view.front && Blink(now)) dc->FillRectangle({x + g_view.caret / scale, y + 2, x + g_view.caret / scale + 1.6f, y + g_view.h / scale - 2}, Paint(0xFFFFFF, inside * (1 - bad)));
+            if (edit && g_view.front && Blink(now)) dc->FillRectangle({x + g_view.caret / scale, y + 2, x + g_view.caret / scale + 1.6f, y + g_view.h / scale - 2}, Paint(Fore(), inside * (1 - bad)));
         }
         dc->PopAxisAlignedClip();
     }
@@ -423,13 +433,13 @@ class RingMenu {
     void PourSites(double now) {
         int count = (int)sites.size() + 1;
         for (int i = 0; i < count; i++) {
-            float h = siteLift[i].x, p = sitePush[i].x;
+            float h = siteLift[i].x, g = siteWide[i].x, p = sitePush[i].x;
             bool red = i == armed;
             Spot s = PlaceOfSite(i, now), before = PlaceOfSite(i, now - .016);
-            s.r += 3 * h - 4 * p, before.r += 3 * h - 4 * p;
-            Pour(s, before, (kSiteOut - kSiteIn) / 2 + 2.5f * h - 3 * p, kSiteStep / 2 + .022f * h - .02f * p, kSiteCorner, red ? 1 : h, red ? 0xFF453A : 0xFFFFFF);
-            float alpha = s.form * s.form, x = kHalf + s.r * sinf(s.a), y = kHalf - s.r * cosf(s.a), z = (.5f + .5f * s.form) * (1 + .07f * h - .12f * p), side = 12.5f * z;
-            bool black = h > .5f;
+            s.r += 2 * h, before.r += 2 * h;
+            Pour(s, before, (kSiteOut - kSiteIn) / 2 + 2.5f * h + 1.8f * p, kSiteStep / 2 + .02f * g + .012f * p, kSiteCorner, red ? 1 : h, red ? 0xFF453A : 0xFFFFFF);
+            float alpha = s.form * s.form, x = kHalf + s.r * sinf(s.a), y = kHalf - s.r * cosf(s.a), z = (.5f + .5f * s.form) * (1 + .05f * h + .05f * p), side = 12.5f * z;
+            bool black = Black();
             if (alpha <= .01f) continue;
             if (i == count - 1) DrawGlyph(gBigger, false, black, x, y, z * 1.05f, alpha);
             else if (red) DrawGlyph(aClose, false, false, x, y, z, alpha);
@@ -448,7 +458,7 @@ class RingMenu {
                     letter->SetFontSize(19 * z, {0, 1});
                     letter->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                     letter->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                    dc->DrawTextLayout({x - 20, y - 20}, letter.Get(), Paint(black ? 0 : 0xFFFFFF, alpha));
+                    dc->DrawTextLayout({x - 20, y - 20}, letter.Get(), Paint(Fore(), alpha));
                 }
             }
         }
@@ -471,10 +481,37 @@ class RingMenu {
         return fresh = true;
     }
 
+    // How light it is behind the ring decides what the glass is made of
+    void Regard() {
+        int r = (int)((band ? kSiteOut : kOuter) * scale), m = size / 2;
+        sight.Read(behind.data(), size, size, {m - r, m - r, m + r, m + r});
+        if (!sight.Known()) sight.Step(liquid.light, g_settings.theme, 0);
+    }
+
+    // The light follows the pointer, and what the glass is made of follows what lies behind it. True: it has changed
+    bool Shining(float dt) {
+        POINT p;
+        GetCursorPos(&p);
+        float x = (p.x - middle.x) / scale, y = (p.y - middle.y) / scale;
+        bool more = shine.Aim(open && shown, x, y, dt);
+        more |= shine.Step(liquid.light, dt);
+        bool was = Black();
+        if (sight.Known()) more |= sight.Step(liquid.light, g_settings.theme, dt);
+        if (was != Black()) dirty = true;
+        liquid.light.amount = amount;
+        return more;
+    }
+    float amount = 0;
+    bool fieldBlack = false;
+
+    void PressAt(POINT p, float angle, float radius, float thick, float half) {
+        shine.Press(liquid.light, (p.x - middle.x) / scale, (p.y - middle.y) / scale, radius * sinf(angle), -radius * cosf(angle), half, thick);
+    }
+
     // Only what lies behind has changed: the glass once more with the same shapes and signs
     bool Again() {
         if (!Canvas() || !liquid.Ready(size) || drops.empty() || marks.size() != (size_t)size * size * 4) return false;
-        if (fresh) liquid.Behind(behind.data()), fresh = false;
+        if (fresh) Regard(), liquid.Behind(behind.data()), fresh = false;
         return liquid.Draw(drops, marks.data(), scale, meltNow, kGap / 2, fastest, 1, bits, &region) && Present();
     }
 
@@ -503,6 +540,7 @@ class RingMenu {
     bool Frame(double now) {
         if (!Canvas() || !liquid.Ready(size)) return false;
         Seen();
+        if (fresh) Regard();
         float age = (float)(now - openedAt), gone = open ? 0 : (float)(now - closedAt);
         dc->BeginDraw();
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -515,18 +553,21 @@ class RingMenu {
         bool ring = !order.empty() && (open || gone < .34f);
         for (int i : order) {
             if (!ring) break;
-            float h = lift[i].x, p = push[i].x, white = std::clamp(lit[i].x, 0.f, 1.f);
+            float h = lift[i].x, g = wide[i].x, p = push[i].x, white = std::clamp(lit[i].x, 0.f, 1.f);
             Spot s = PlaceOf(i, now), before = PlaceOf(i, now - .016);
             float held = i == aClose && pressed == i && open ? (float)std::clamp((now - pressedAt - .22) / (kHold - .22), 0., 1.) : 0;
             s.a += held > 0 ? sinf((float)now * 70) * .012f * held : 0;
-            float out = (band ? 1 : 4) * h - 4 * p;
+            float out = (band ? 1 : 3) * h, px = 0, py = 0;
+            if (i == pulling) px = pullX.x, py = pullY.x;  // it gives way to the hand that holds it
+            out += px * sinf(s.a) - py * cosf(s.a);
             s.r += out, before.r += out;
-            Pour(s, before, (kOuter - kInner) / 2 + 3 * h - 4 * p, step / 2 + .035f * h - .03f * p, kCorner, white, i == aClose ? 0xFF453A : 0xFFFFFF);
-            float alpha = s.form * s.form, r = s.r - (on[i] && i != aPlay ? 2.5f : 0), x = kHalf + r * sinf(s.a), y = kHalf - r * cosf(s.a), z = (.5f + .5f * s.form) * 1.08f * (1 + .07f * h - .12f * p);
+            s.a += (px * cosf(s.a) + py * sinf(s.a)) / std::max(s.r, 20.f);
+            Pour(s, before, (kOuter - kInner) / 2 + 3 * h + 2 * p, step / 2 + .035f * g + .02f * p, kCorner, white, i == aClose ? 0xFF453A : 0xFFFFFF);
+            float alpha = s.form * s.form, r = s.r - (on[i] && i != aPlay ? 2.5f : 0), x = kHalf + r * sinf(s.a), y = kHalf - r * cosf(s.a), z = (.5f + .5f * s.form) * 1.08f * (1 + .05f * h + .06f * p);
             if (alpha > .01f) {
-                DrawGlyph(i, on[i], white > .5f && i != aClose, x, y, z, alpha);
+                DrawGlyph(i, on[i], Black() && !(i == aClose && white > .5f), x, y, z, alpha);
                 // what is switched on has a small light on its rim
-                if (on[i] && i != aPlay) Arc(s.r + 23, s.a - .075f, s.a + .075f, 3, Paint(white > .5f ? 0 : 0xFFFFFF, alpha));
+                if (on[i] && i != aPlay) Arc(s.r + 23, s.a - .075f, s.a + .075f, 3, Paint(Fore(), alpha));
             }
             if (held > 0) Arc(kInner - 10, s.a - 3.1f * held, s.a + 3.1f * held, 4.5f, Paint(0xFF453A, 1));
         }
@@ -667,7 +708,9 @@ class RingMenu {
         band = false, bandAt = bandGone = -10, pillDown = 0;
         siteHover = sitePressed = armed = -1;
         edit = false, editAt = editGone = editBad = addedAt = slideAt = -10;
-        for (int i = 0; i < aCount; i++) lift[i] = push[i] = lit[i] = {};
+        for (int i = 0; i < aCount; i++) lift[i] = wide[i] = push[i] = lit[i] = {};
+        pullX = pullY = {}, pulling = -1;
+        sight.Forget(), shine = {}, amount = GlassAmount();
         label.clear();
         pillWidth = 0;
         open = waiting = true;
@@ -743,7 +786,10 @@ class RingMenu {
         if (InField(at)) {
             usedAt = Now();
             editPressed = EditAt(at);
-            if (editPressed >= 0) editPush[editPressed].v += 4;
+            if (editPressed >= 0) {
+                editPush[editPressed].v += 4;
+                shine.Press(liquid.light, (at.x - middle.x) / scale, (at.y - middle.y) / scale, FieldSide(editPressed), kSitePill, kFieldHigh, kFieldHigh);
+            }
             dirty = true;
             return;
         }
@@ -751,6 +797,7 @@ class RingMenu {
             usedAt = Now();
             sitePressed = site;
             sitePush[site].v += 4;
+            PressAt(at, SiteAngle(site), kSiteMiddle, (kSiteOut - kSiteIn) / 2, kSiteStep / 2 * kSiteMiddle);
             dirty = true;
             return;
         }
@@ -760,6 +807,7 @@ class RingMenu {
         pressed = can[action] ? action : -1;
         // also what is not possible here answers to the press
         push[action].v += can[action] ? 4.f : 9.f;
+        PressAt(at, where[action], kMiddle, (kOuter - kInner) / 2, step / 2 * kMiddle);
         dirty = true;
     }
 
@@ -920,17 +968,26 @@ class RingMenu {
         for (int i = 0; i < aCount; i++) {
             bool over = open ? hover == i : chosen == i;
             dirty |= lift[i].Step(over, dt);
-            dirty |= push[i].Step(pressed == i, dt, 900, 30);
+            dirty |= wide[i].Swell(over, dt);
+            dirty |= push[i].Press(pressed == i, dt);
             dirty |= lit[i].Step(over, dt, 900, 60);
         }
         for (int i = 0; i <= (int)sites.size(); i++) {
             dirty |= siteLift[i].Step(open ? siteHover == i : siteChosen == i, dt);
-            dirty |= sitePush[i].Step(sitePressed == i, dt, 900, 30);
+            dirty |= siteWide[i].Swell(open ? siteHover == i : siteChosen == i, dt);
+            dirty |= sitePush[i].Press(sitePressed == i, dt);
         }
         for (int i = 0; i < 2; i++) {
             dirty |= editLift[i].Step(editHover == i, dt);
-            dirty |= editPush[i].Step(editPressed == i, dt, 900, 30);
+            dirty |= editPush[i].Press(editPressed == i, dt);
         }
+        if (pressed >= 0) pulling = pressed;
+        else if (sitePressed < 0 && editPressed < 0) shine.Release();
+        POINT hand;
+        GetCursorPos(&hand);
+        bool holds = open && pressed >= 0;
+        dirty |= pullX.Pulled(holds ? Give((hand.x - start.x) / scale, 12) : 0, holds, dt) | pullY.Pulled(holds ? Give((hand.y - start.y) / scale, 12) : 0, holds, dt);
+        bool gleams = Shining(dt);
         dirty |= knob.Step(now - volumeAt < .38 || fabsf(level - levelShown) > .004f, dt, 420, 24);
         float down = open && band ? kSitePill - kPill : 0;
         if (open && fabsf(down - pillDown) > .3f) pillDown += (down - pillDown) * .3f, dirty = true;
@@ -938,7 +995,7 @@ class RingMenu {
         else levelShown = level;
         bool lively = dirty || now - openedAt < .75 || (!open && shown) || now - noteAt < 2 || now - volumeAt < kLoud + .1 || now - labelAt < .2 || pressed >= 0 || (band && now - bandAt < .6) || now - bandGone < .25 || now - editAt < .9 || now - editGone < .6 || now - editBad < 2.4 || now - slideAt < .45 || (now - addedAt > 1.7 && now - addedAt < 1.9);
         // a video behind the glass goes on
-        if (!lively && open && !waiting && shown && Canvas() && Seen()) {
+        if (!lively && open && !waiting && shown && Canvas() && (Seen() || gleams)) {
             if (Again()) return true;
             lively = true;
         }

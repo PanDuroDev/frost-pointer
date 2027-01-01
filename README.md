@@ -47,4 +47,6 @@ Settings and sites are kept in `%LOCALAPPDATA%\FrostPointer`. Text is recognised
 
 Nothing has to be installed to work on it: GitHub builds and tests every push. Blood is pre-alpha, so its version is pinned in `workspace.blood`.
 
+The glass looks and moves like [Liquid Glass UI](https://liquidglass.onemorethink.dev/docs), ported from its source (MIT): see [THIRD-PARTY.md](THIRD-PARTY.md).
+
 The idea of the motion blur comes from Pointer Afterimage Motion Blur by sidlikesgrapess (Unlicense).

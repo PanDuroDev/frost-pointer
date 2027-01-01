@@ -134,9 +134,9 @@ static const std::vector<Page>& Pages() {
             {L"التشغيل", L"Running", {
                 {kStart, L"start", L"يشتغل مع ويندوز", L"Start with Windows"},
                 {kToggle, L"skipFullscreen", L"يتوقف في الألعاب وملء الشاشة", L"No effects in full screen apps", nullptr, nullptr, 1}}},
-            {L"هذه النافذة", L"This window", {
+            {L"اللغة والزجاج", L"Language and glass", {
                 {kPick, L"language", L"اللغة", L"Language", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"العربية", L"العربية", 1}, {L"English", L"English", 2}}},
-                {kPick, L"theme", L"المظهر", L"Appearance", nullptr, nullptr, 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
+                {kPick, L"theme", L"لون الزجاج", L"Glass", L"لكل نوافذ البرنامج", L"Everywhere in the program", 0, 0, 0, 1, L"", {{L"تلقائي", L"Automatic", 0}, {L"فاتح", L"Light", 1}, {L"داكن", L"Dark", 2}}},
                 {kSlider, L"clear", L"شفافية الزجاج", L"Clearness of the glass", nullptr, nullptr, 30, 0, 100, 5, L"%"}}},
             {L"التحديثات", L"Updates", {
                 {kButton, L"update", L"تحديث البرنامج", L"Updates", L" ", L" ", 0, 0, 0, 1, L"", {{L"تحقق", L"Check", 0}}},
@@ -257,7 +257,9 @@ class Panel {
     int gw = 0, gh = 0;
     float scale = 1, W = 780, H = 560;
     Easel below, above;
-    Liquid body, lens;
+    Liquid body, lens, tabs;
+    Shine shine;
+    Sight sight;
     Watcher watch;
     std::vector<BYTE> behind, inkBelow, inkAbove, first, seen, second, got;
     std::vector<Drop> low, high;
@@ -298,7 +300,7 @@ class Panel {
         if (!want) RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
         dark = want ? want == 2 : !light;
         float clear = std::clamp(Setting(L"clear", 30), 0, 100) / 100.f;
-        c = dark ? Colors{0x17171B, 0xFFFFFF, 0xA9A9B2, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, .97f - .55f * clear, .065f, .09f, .17f} : Colors{0xF2F2F6, 0x1B1B1F, 0x6A6A73, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF, .95f - .55f * clear, .62f, .08f, .13f};
+        c = dark ? Colors{0x26262B, 0xFFFFFF, 0xA9A9B2, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, .85f - .5f * clear, .055f, .06f, .17f} : Colors{0xFFFFFF, 0x1B1B1F, 0x6A6A73, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF, .8f - .5f * clear, .45f, .055f, .13f};
     }
 
     // Everything is measured from the left end and mirrored for Arabic
@@ -383,11 +385,13 @@ class Panel {
         else for (size_t i = 0; i < next.size(); i++) if (next[i]) shapes[i] = next[i];
     }
 
+    float travel = 0, pillX = 0, pillY = 0, pillH = 0;
+
     float Shown(float y, float h) const { return std::clamp(std::min(y - kHead + 6, H - 8 - y - h) / 10, 0.f, 1.f); }
 
     void Side() {
         float h = H - 2 * kIn, x = X(kIn, kSide);
-        high.push_back(Piece(x, kIn, kSide, h, 18, dark ? 0x2A2A31 : 0xFFFFFF, dark ? .42f : .46f));
+        high.push_back(Piece(x, kIn, kSide, h, 18, dark ? 0x333338 : 0xFFFFFF, dark ? .3f : .35f));
         // the three buttons
         static constexpr UINT32 kLights[] = {0xFF5F57, 0xFEBC2E, 0x28C840};
         bool near_ = hover >= kShut && hover <= kZoom;
@@ -401,7 +405,9 @@ class Panel {
             Hot(kShut + i, cx - 11, cy - 11, 22, 22);
         }
         auto& all = Pages();
-        float top = kIn + 58, row = 36, at = At(1, (float)page);
+        float top = kIn + 58, row = 36, at = At(1, (float)page), up = At(3, fabsf(at - page) > .06f ? 1.f : 0.f);
+        travel = std::clamp(up, 0.f, 1.1f);
+        pillX = x + kSide / 2, pillY = top + at * row + row / 2 - 1, pillH = row / 2 - 1;
         above.Box(x + 8, top + at * row, x + kSide - 8, top + at * row + row - 2, 9, active ? 0x0A84FF : dark ? 0x55555E : 0xB9B9C2);
         for (int i = 0; i < (int)all.size(); i++) {
             float y = top + i * row, sign = X(kIn + 18, 22), on = std::clamp(1 - fabsf(at - i), 0.f, 1.f);
@@ -414,17 +420,22 @@ class Panel {
         Text(above, L"Frost Pointer " FP_VERSION, x + 18, H - kIn - 32, kSide - 36, 20, 11, c.soft, false);
     }
 
+    static constexpr int kPress = 1000000, kOver = 2000000, kOverHigh = 3000000;
+    // From what it is at rest to clear glass
+    static float Melt(float rest, float press) { return rest - (rest + 1) * std::clamp(press, 0.f, 1.f); }
+
     void Toggle(int id, bool on, float x, float y, float faint, bool usable) {
-        float w = 48, h = 24, t = At(id, on ? 1.f : 0.f), press = At(id + 5000, pressed == id ? 1.f : 0.f), z = Shown(y, h), u = std::clamp(t, 0.f, 1.f);
-        below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(c.track, c.trackAlpha * faint));
+        // white while it rests; crossing, it swells into a clear lens that bends the track below it
+        float w = 48, h = 24, t = At(id, on ? 1.f : 0.f), press = At(id + kPress, pressed == id || fabsf(t - on) > .08f ? 1.f : 0.f), z = Shown(y, h), u = std::clamp(t, 0.f, 1.f);
+        below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(c.track, c.trackAlpha * faint * (1 - u)));
         if (u > 0) below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(0x34C759, u * faint));
-        float kw = 27 + 9 * press, kh = 19 + 8 * press, side = ar ? 1 - t : t, kx = x + 2.5f + (w - 5 - 27) * side - 4.5f * press;
-        if (z > .05f) high.push_back(Piece(kx + kw / 2 - kw * z / 2, y + h / 2 - kh * z / 2, kw * z, kh * z, kh * z / 2, c.knob, press > .02f ? .97f - 1.6f * press : usable ? .97f : .55f));
+        float kw = 28 + 15 * press, kh = 20 + 11 * press, side = ar ? 1 - t : t, mid = x + 2 + 14 + (w - 4 - 28) * side;
+        if (z > .05f) high.push_back(Piece(mid - kw * z / 2, y + h / 2 - kh * z / 2, kw * z, kh * z, kh * z / 2, c.knob, usable ? Melt(.97f, press) : .55f));
         if (usable) Hot(id, x - 6, y - 8, w + 12, h + 16);
     }
 
     void Slider(int id, const Row& r, float x, float y, float w, float faint, bool usable) {
-        float t = (float)(Value(r) - r.lo) / (r.hi - r.lo), press = At(id + 5000, pressed == id ? 1.f : 0.f), z = Shown(y - 10, 20);
+        float t = (float)(Value(r) - r.lo) / (r.hi - r.lo), press = At(id + kPress, pressed == id ? 1.f : 0.f), z = Shown(y - 10, 20), rush = std::min(fabsf(moves[id].v) * .05f, .25f);
         t = std::clamp(At(id, t), 0.f, 1.f);
         float at = ar ? x + w - t * w : x + t * w;
         below.dc->FillRoundedRectangle({{x - 8, y - 2.5f, x + w + 8, y + 2.5f}, 2.5f, 2.5f}, below.Ink(c.track, c.trackAlpha * faint));
@@ -433,21 +444,24 @@ class Panel {
         float mark = (float)(r.standard - r.lo) / (r.hi - r.lo) * w;
         mark = ar ? x + w - mark : x + mark;
         below.dc->FillEllipse({{mark, y + 11}, 1.6f, 1.6f}, below.Ink(c.soft, .8f * faint));
-        float kw = (25 + 9 * press) * z, kh = (18 + 8 * press) * z;
-        if (z > .05f) high.push_back(Piece(at - kw / 2, y - kh / 2, kw, kh, kh / 2, c.knob, press > .02f ? .97f - 1.7f * press : usable ? .97f : .55f));
+        float kw = (26 + 14 * press) * (1 + rush) * z, kh = (18 + 10 * press) * (1 - rush * .5f) * z;
+        if (z > .05f) high.push_back(Piece(at - kw / 2, y - kh / 2, kw, kh, kh / 2, c.knob, usable ? Melt(.97f, press) : .55f));
         if (usable) Hot(id, x - 14, y - 16, w + 28, 32);
     }
 
     void Pick(int id, const Row& r, float x, float y, float w, float h, float faint) {
         int n = (int)r.choices.size(), now = 0;
         for (int i = 0; i < n; i++) if (r.choices[i].value == Value(r)) now = i;
-        float one = w / n, at = At(id, (float)now), z = Shown(y, h), press = At(id + 5000, pressed / 20 == id ? 1.f : 0.f);
+        // what is chosen travels as a lens that enlarges what it passes
+        float one = w / n, at = At(id, (float)now), z = Shown(y, h), press = At(id + kPress, pressed / 20 == id || fabsf(at - now) > .08f ? 1.f : 0.f), up = std::clamp(press, 0.f, 1.f);
         below.dc->FillRoundedRectangle({{x, y, x + w, y + h}, h / 2, h / 2}, below.Ink(c.track, c.trackAlpha * .8f * faint));
         float px = x + (ar ? n - 1 - at : at) * one;
-        if (z > .05f) high.push_back(Piece(px + 2 - 3 * press, y + 2 - 3 * press, one - 4 + 6 * press, (h - 4 + 6 * press) * z, (h - 4 + 6 * press) * z / 2, dark ? 0x74747E : 0xFFFFFF, dark ? .72f - 1.1f * press : .92f - 1.5f * press));
+        if (z > .05f) high.push_back(Piece(px + 2 - 5 * press, y + 2 - 5 * press, one - 4 + 10 * press, (h - 4 + 10 * press) * z, (h - 4 + 10 * press) * z / 2, 0xFFFFFF, Melt(dark ? .24f : .92f, press)));
         for (int i = 0; i < n; i++) {
             float ix = x + (ar ? n - 1 - i : i) * one;
-            Text(above, ar ? r.choices[i].ar : r.choices[i].en, ix, y, one, h, 12, c.text, i == now, 1, z * faint);
+            auto& says = ar ? r.choices[i].ar : r.choices[i].en;
+            Text(below, says, ix, y, one, h, 12, c.text, i == now, 1, (i == now ? up : 1) * faint);
+            if (i == now) Text(above, says, ix, y, one, h, 12, c.text, true, 1, z * faint * (1 - up));
             Hot(id * 20 + i, ix, y, one, h);
         }
     }
@@ -505,7 +519,6 @@ class Panel {
             float high_ = 0;
             for (auto& r : g.rows) high_ += HighOf(r);
             below.dc->FillRoundedRectangle({{x, y, x + w, y + high_}, 14, 14}, below.Ink(c.card, c.cardAlpha));
-            below.dc->DrawRoundedRectangle({{x + .5f, y + .5f, x + w - .5f, y + high_ - .5f}, 13.5f, 13.5f}, below.Ink(c.line, c.lineAlpha * .7f), 1);
             for (size_t i = 0; i < g.rows.size(); i++, id++) {
                 auto& r = g.rows[i];
                 float h = HighOf(r), mid = y + h / 2;
@@ -569,15 +582,19 @@ class Panel {
                     }
                     case kBinding: case kButton: {
                         bool red = !wcscmp(r.key, L"quit"), sure = !wcscmp(r.key, L"reset") && Now() - sureAt < 4;
-                        float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + 5000, pressed == id ? 1.f : 0.f), over = At(id + 7000, Over(id) ? 1.f : 0.f), z = Shown(mid - 14, 28);
-                        if (z > .05f) high.push_back(Piece(bx - 2 * press, mid - 14 * z - press, bw + 4 * press, 28 * z + 2 * press, 14 * z + press, red || sure ? 0xFF453A : dark ? 0x74747E : 0xFFFFFF, (dark ? .45f : .72f) + .25f * over - .5f * press));
+                        float bw = r.kind == kBinding ? 140 : 92, bx = end(bw), press = At(id + kPress, pressed == id ? 1.f : 0.f), on = Over(id) || pressed == id ? 1.f : 0.f, over = At(id + kOver, on), tall = At(id + kOverHigh, on), z = Shown(mid - 14, 28), gx = id == pulling ? pullX.x : 0, gy = id == pulling ? pullY.x : 0;
+                        if (z > .05f) {
+                            float gw_ = bw / 2 + 2.2f * over + 2.5f * press + fabsf(gx) * .25f, gh_ = (14 + 1.4f * tall + 1.1f * press + fabsf(gy) * .25f) * z;
+                            high.push_back(Piece(bx + bw / 2 + gx - gw_, mid + gy - gh_, 2 * gw_, 2 * gh_, gh_, red || sure ? 0xFF453A : 0xFFFFFF, red || sure ? .84f : dark ? .13f : .5f));
+                        }
+                        bx += gx;
                         if (r.kind == kBinding) {
                             bool no = refused == r.standard && Now() - refusedAt < 2.5;
                             std::wstring says = no ? ours ? ar ? L"مستخدم لأداة ثانية" : L"Used by another tool" : ar ? L"محجوز لبرنامج ثاني" : L"Used by another app" : listening == r.standard ? ar ? L"اضغط الآن…" : L"Press now…" : KeyLabel(bindings[r.standard], ar);
-                            Text(above, says, bx, mid - 14, bw, 28, 12, no ? 0xFF453A : listening == r.standard ? 0x0A84FF : bindings[r.standard] ? c.text : c.soft, no || listening == r.standard || bindings[r.standard], 1, z);
-                        } else if (!wcscmp(r.key, L"update")) Text(above, UpdateWords().second, bx, mid - 14, bw, 28, 12, c.text, true, 1, z);
-                        else Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
-                        Hot(id, bx, mid - 14, bw, 28);
+                            Text(above, says, bx, mid + gy - 14, bw, 28, 12, no ? 0xFF453A : listening == r.standard ? 0x0A84FF : bindings[r.standard] ? c.text : c.soft, no || listening == r.standard || bindings[r.standard], 1, z);
+                        } else if (!wcscmp(r.key, L"update")) Text(above, UpdateWords().second, bx, mid + gy - 14, bw, 28, 12, c.text, true, 1, z);
+                        else Text(above, sure ? ar ? L"متأكد؟" : L"Sure?" : ar ? r.choices[0].ar : r.choices[0].en, bx, mid + gy - 14, bw, 28, 12, red || sure ? 0xFFFFFF : c.text, true, 1, z);
+                        Hot(id, bx - gx, mid - 14, bw, 28);
                         break;
                     }
                     case kShapes:
@@ -609,6 +626,9 @@ class Panel {
             below.dc->FillRoundedRectangle({{bx, at, bx + 5, at + len}, 2.5f, 2.5f}, below.Ink(c.text, .22f));
         }
     }
+
+    int pulling = 0;
+    Bounce pullX, pullY;
 
     bool Canvas() {
         int w = ((int)ceilf((W + 2 * M) * scale) + 63) / 64 * 64, h = ((int)ceilf((H + 2 * M) * scale) + 63) / 64 * 64;
@@ -651,9 +671,10 @@ class Panel {
             if (!a || !b) { signs.clear(), shapes.clear(); return false; }
         }
         if (!body.Ready(gw, gh) || !lens.Ready(gw, gh)) return false;
+        // what is written is only sent when it has been written anew
         size_t n = (size_t)gw * gh * 4;
         body.Behind(behind.data());
-        if (!body.Draw(low, inkBelow.data(), scale, 3, 0, 0, 1, first.data())) return false;
+        if (!body.Draw(low, shapesToo ? inkBelow.data() : nullptr, scale, 3, 0, 0, 1, first.data())) return false;
         // what the upper layer sees: the lower one, on the screen behind it
         for (size_t i = 0; i < n; i += 4) {
             unsigned keep = 255 - first[i + 3];
@@ -661,11 +682,32 @@ class Panel {
             seen[i + 3] = 255;
         }
         lens.Behind(seen.data());
-        if (!lens.Draw(high, inkAbove.data(), scale, 2.2f, 0, 0, 1, second.data())) return false;
+        if (!lens.Draw(high, shapesToo ? inkAbove.data() : nullptr, scale, 2.2f, 0, 0, 1, second.data())) return false;
         for (size_t i = 0; i < n; i++) {
             unsigned keep = 255 - second[i | 3];
             bits[i] = (BYTE)std::min(255u, second[i] + first[i] * keep / 255);
         }
+        return travel < .02f || Travel();
+    }
+
+    // The choice in the side bar on its way to another page: a lens above all the rest, which is only there while it moves
+    bool Travel() {
+        if (!tabs.Ready(gw, gh)) return false;
+        float up = travel, hw = kSide / 2 - 8 + 5 * up, hh = pillH + 5 * up;
+        std::vector<Drop> one{Piece(pillX - hw, pillY - hh, 2 * hw, 2 * hh, std::min(hh, 9 + 14 * up), 0, -1)};
+        one[0].tint[0] = std::min(up, 1.f);
+        auto at = [&](float v) { return (LONG)((M + v) * scale); };
+        RECT all{0, 0, gw, gh}, part{at(pillX - hw - 30), at(pillY - hh - 30), at(pillX + hw + 30), at(pillY + hh + 30)};
+        IntersectRect(&part, &part, &all);
+        for (size_t i = 0, n = (size_t)gw * gh * 4; i < n; i++) seen[i] = (i & 3) == 3 ? 255 : (BYTE)std::min(255u, bits[i] + behind[i] * (255u - bits[i | 3]) / 255);
+        tabs.light = lens.light;
+        tabs.Behind(seen.data());
+        if (!tabs.Draw(one, nullptr, scale, 2.2f, 0, 0, std::min(1.f, up * 4), second.data(), &part)) return false;
+        for (LONG y = part.top; y < part.bottom; y++)
+            for (size_t i = ((size_t)y * gw + part.left) * 4, end = ((size_t)y * gw + part.right) * 4; i < end; i++) {
+                unsigned keep = 255 - second[i | 3];
+                bits[i] = (BYTE)std::min(255u, second[i] + bits[i] * keep / 255);
+            }
         return true;
     }
 
@@ -689,10 +731,32 @@ class Panel {
         if (IsIconic(window)) { watch.Rest(); return false; }
         double now = Now();
         static thread_local double last = now;
-        float dt = (float)std::clamp(now - last, .001, .1);
+        float dt = (float)std::clamp(now - last, .001, .5);
         last = now;
         bool more = false;
-        for (auto& [id, to] : target) more |= Step(id, to, dt, id == 1 ? 380.f : id >= 5000 && id < 7000 ? 520.f : 420.f, id == 1 ? 30.f : 34.f);
+        for (auto& [id, to] : target) {
+            if (id == 1 || id == 3 || id < kPress) more |= id == 3 ? Step(id, to, dt, 256, 24) : Step(id, to, dt, 196, 21);
+            else if (id < kOver) more |= Step(id, to, dt, 256, 19.2f);
+            else more |= id < kOverHigh ? Step(id, to, dt, 289, 14.3f) : Step(id, to, dt, 144, 8.2f);
+        }
+        POINT hand, from = Corner();
+        GetCursorPos(&hand);
+        float px = (hand.x - from.x - gw / 2.f) / scale, py = (hand.y - from.y - gh / 2.f) / scale;
+        if (int now_ = moving || edge ? 0 : pressed; now_ != lit) {
+            if (now_) for (auto& o : spots) if (o.id == now_) shine.Press(lens.light, px, py, M + o.x + o.w / 2 - gw / scale / 2, M + o.y + o.h / 2 - gh / scale / 2, o.w / 2, o.h / 2);
+            if (now_) pulling = now_, pullFrom = hand;
+            else shine.Release();
+            lit = now_;
+        }
+        bool pulls = pressed && pressed == pulling;
+        for (float left = dt; left > 0; left -= .016f) {
+            float step = std::min(left, .016f);
+            bool a = pullX.Pulled(pulls ? Give((hand.x - pullFrom.x) / scale, 9) : 0, pulls, step), b = pullY.Pulled(pulls ? Give((hand.y - pullFrom.y) / scale, 9) : 0, pulls, step);
+            if (left <= .016f) more |= a || b;
+        }
+        bool gleams = shine.Aim(hover || pressed || inside, px, py, dt) | shine.Step(lens.light, dt) | (sight.Known() && sight.Step(body.light, dark ? 2 : 1, dt));
+        for (auto* l : {&body.light, &lens.light}) l->aimX = lens.light.aimX, l->aimY = lens.light.aimY, l->aim = lens.light.aim, l->tone = dark ? 0.f : 1.f, l->amount = GlassAmount();
+        lens.light.floats = 0;
         goal = std::clamp(goal, 0.f, std::max(0.f, whole));
         if (fabsf(goal - scroll) > .3f) scroll += (goal - scroll) * std::min(1.f, dt * 18), more = true;
         else if (scroll != goal) scroll = goal, more = true;
@@ -707,9 +771,13 @@ class Panel {
         if (Canvas()) watch.Ask(corner, gw, true, gh);
         bool fresh = watch.Take(got) && got.size() == behind.size();
         if (fresh) behind.swap(got);
+        if (fresh || !sight.Known()) {
+            sight.Read(behind.data(), gw, gh, {(LONG)(M * scale), (LONG)(M * scale), gw - (LONG)(M * scale), gh - (LONG)(M * scale)});
+            if (!sight.Known()) sight.Step(body.light, dark ? 2 : 1, 0);
+        }
         bool draw = dirty || more;
-        if (!draw && !fresh && !fades && there == was) return false;
-        if (draw || fresh || behind.empty()) {
+        if (!draw && !fresh && !fades && !gleams && there == was) return false;
+        if (draw || fresh || gleams || behind.empty()) {
             dirty = false;
             target.clear();
             if (!Draw(draw)) { dirty = true; return true; }
@@ -721,9 +789,12 @@ class Panel {
         was = there;
         if (!IsWindowVisible(glass) && !leaving) ShowWindow(glass, SW_SHOWNOACTIVATE);
         if (leaving && there <= 0) { Gone(); return false; }
-        return more || fades || fresh;
+        return more || fades || fresh || gleams;
     }
     float was = -1;
+    int lit = 0;
+    bool inside = false;  // the pointer is over the window
+    POINT pullFrom{};
     bool starts = false;
     std::atomic<bool> calm = false;  // nothing moves
     std::atomic<unsigned> turns = 0;
@@ -858,6 +929,7 @@ class Panel {
             case WM_MOUSEMOVE: {
                 TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, window, 0};
                 TrackMouseEvent(&t);
+                inside = true;
                 POINT now = MessageAt();
                 int dx = now.x - grip.x, dy = now.y - grip.y;
                 if (moving) {
@@ -891,7 +963,7 @@ class Panel {
                 if (over != hover) hover = over, dirty = true;
                 return 0;
             }
-            case WM_MOUSELEAVE: if (hover) hover = 0, dirty = true; return 0;
+            case WM_MOUSELEAVE: inside = false; if (hover) hover = 0, dirty = true; return 0;
             case WM_LBUTTONUP: {
                 if (moving || edge) Handle(WM_MOUSEMOVE, wp, lp);  // it ends where it was let go
                 int id = pressed;
@@ -1022,7 +1094,7 @@ class Panel {
         }
     done:
         g_panel = nullptr;
-        body.Free(), lens.Free(), FreeApps();
+        body.Free(), lens.Free(), tabs.Free(), FreeApps();
         if (section) SelectObject(memory, old), DeleteObject(section);
         if (memory) DeleteDC(memory);
     }

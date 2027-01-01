@@ -18,7 +18,10 @@ class MiniWindow {
     bool dragging = false;
     bool lively = true, fresh = true, drawn = false;
     double last = 0, changedAt = 0;
-    Bounce open, grow[bCount];
+    Bounce open, grow[bCount], wide[bCount], press[bCount], pullX, pullY;
+    int pulling = -1;
+    Shine shine;
+    Sight sight;
     Liquid liquid;
     Easel easel;
     HDC memory = nullptr;
@@ -129,7 +132,11 @@ class MiniWindow {
     // The bar comes out of the picture as one drop that parts into the name and the buttons
     bool Compose(bool again = false) {
         if (!liquid.Ready(gw, gh)) return false;
-        if (fresh) liquid.Behind(behind.data()), fresh = false;
+        if (fresh) {
+            sight.Read(behind.data(), gw, gh, {gw / 2 - (row.right - row.left) / 2, gh / 2 - strip / 2, gw / 2 + (row.right - row.left) / 2, gh / 2 + strip / 2});
+            if (!sight.Known()) sight.Step(liquid.light, g_settings.theme, 0), liquid.light.amount = GlassAmount();
+            liquid.Behind(behind.data()), fresh = false;
+        }
         auto pour = [&] { float wet = 1 - Smooth(open.x); return liquid.Draw(drops, marks.data(), dpi, 2.6f + 7 * wet, 0, 0, std::min(1.f, open.x * 6), out); };
         if (again && !drops.empty()) return pour();  // the same bar, only something else shines through
         if (!easel.Begin(gw, gh)) return false;
@@ -137,31 +144,30 @@ class MiniWindow {
         auto home = D2D1::Matrix3x2F::Scale(dpi, dpi) * D2D1::Matrix3x2F::Translation(gw / 2.f, gh / 2.f);
         dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         drops.clear();
+        bool black = liquid.light.tone > .5f;
         float half = (row.right - row.left) / 2.f / dpi, part = open.x, wet = 1 - Smooth(part), up = (kRow / 2 + kAbove) * (1 - std::min(part, 1.f)), shown = Smooth((part - .55f) / .4f);
         float soft = .75f + 6 * wet, first = half;
         for (int i = 0; i < bCount; i++) {
             if (!Has(i)) continue;
             RECT r = Button(i);
-            float goal = (r.left + r.right) / 2.f / dpi - half, over = std::clamp(grow[i].x, 0.f, 1.f), size = (kRound + 2.2f * grow[i].x) * (.55f + .45f * std::min(part, 1.f)), x = goal * part;
+            float goal = (r.left + r.right) / 2.f / dpi - half, over = std::clamp(grow[i].x, 0.f, 1.f), ease = .55f + .45f * std::min(part, 1.f), size = (kRound + 1.6f * grow[i].x + 1.3f * press[i].x) * ease, broad = (kRound + 1.6f * wide[i].x + 1.3f * press[i].x) * ease, x = goal * part, y = up;
+            if (i == pulling) x += pullX.x, y += pullY.x;
             first = std::min(first, goal - kStep / 2);
             bool red = i == bClose;
-            float to[4] = {1, red ? .27f : 1, red ? .23f : 1, .88f}, rest[4] = {.03f, .03f, .045f, .64f};
-            Drop o{0, 0, 0, 0, 0, 0, size, soft, {}, x, up, size, size};
-            for (int k = 0; k < 4; k++) o.tint[k] = rest[k] + (to[k] - rest[k]) * over;
-            drops.push_back(o);
+            drops.push_back({0, 0, 0, 0, 0, 0, size, soft, {1, red ? .27f : 1, red ? .23f : 1, (red ? .82f : .14f) * over}, x, y, broad, size});
             static constexpr int kGlyphs[] = {aPlay, gSmaller, gBigger, gBack, aClose};
-            std::string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>" + Glyph(kGlyphs[i], playing, over > .5f && !red ? DARK : EDGE) + "</svg>";
+            std::string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>" + Glyph(kGlyphs[i], playing, black && !(red && over > .5f) ? DARK : EDGE) + "</svg>";
             ComPtr<IStream> stream;
             ComPtr<ID2D1SvgDocument> doc;
             stream.Attach(SHCreateMemStream((const BYTE*)svg.data(), (UINT)svg.size()));
             float s = .66f * size / kRound * shown;
             if (s < .05f || !stream || FAILED(dc->CreateSvgDocument(stream.Get(), {24, 24}, &doc))) continue;
-            dc->SetTransform(D2D1::Matrix3x2F::Translation(-12, -12) * D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(x, up) * home);
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(-12, -12) * D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(x, y) * home);
             dc->DrawSvgDocument(doc.Get());
         }
         // what is left of the row carries the name, and moves the window
         float l = -half, r = first - 3, mid = (l + r) / 2, wide = std::max(kRound, (r - l) / 2);
-        drops.push_back({0, 0, 0, 0, 0, 0, kRound, soft, {.03f, .03f, .045f, .64f}, mid * part, up, kRound + (wide - kRound) * std::clamp(part, 0.f, 1.1f), kRound});
+        drops.push_back({0, 0, 0, 0, 0, 0, kRound, soft, {0, 0, 0, 0}, mid * part, up, kRound + (wide - kRound) * std::clamp(part, 0.f, 1.1f), kRound});
         dc->SetTransform(home);
         ComPtr<IDWriteTextLayout> text;
         float room = 2 * wide - 26, said = Smooth((part - .84f) / .16f);
@@ -173,7 +179,7 @@ class MiniWindow {
             ComPtr<IDWriteInlineObject> dots;
             easel.write->CreateEllipsisTrimmingSign(font.Get(), &dots);
             text->SetTrimming(&trim, dots.Get());
-            dc->DrawTextLayout({mid * part - room / 2, up - kRow / 2 - .5f}, text.Get(), easel.Ink(0xFFFFFF, said));
+            dc->DrawTextLayout({mid * part - room / 2, up - kRow / 2 - .5f}, text.Get(), easel.Ink(black ? 0x1B1B1F : 0xFFFFFF, said));
         }
         return easel.End(marks.data()) && pour();
     }
@@ -259,12 +265,29 @@ class MiniWindow {
         drawn = UpdateLayeredWindow(glass, nullptr, &to, &s, memory, &from, 0, &blend, ULW_ALPHA);
     }
 
+    float fromX = 0, fromY = 0;
+
     void Live() {
         double now = Now();
         float dt = (float)std::clamp(now - last, .001, .034);
         last = now;
         bool moves = open.Step(1, dt, 190, 21);
-        for (int i = 0; i < bCount; i++) moves |= grow[i].Step(pressed == i ? -.6f : hover == i && pressed < 0 ? 1.f : 0.f, dt);
+        for (int i = 0; i < bCount; i++) moves |= grow[i].Step(hover == i || pressed == i, dt) | wide[i].Swell(hover == i || pressed == i, dt) | press[i].Press(pressed == i, dt);
+        POINT p;
+        GetCursorPos(&p);
+        float px = (p.x - (row.left + row.right) / 2.f) / dpi, py = (p.y - (row.top + row.bottom) / 2.f) / dpi;
+        bool holds = pressed >= 0;
+        if (holds && pulling != pressed) {
+            RECT r = Button(pulling = pressed);
+            fromX = px, fromY = py;
+            shine.Press(liquid.light, px, py, ((r.left + r.right) - (row.right - row.left)) / 2.f / dpi, 0, kRound, kRound);
+        }
+        if (!holds) { shine.Release(); if (!pullX.x && !pullY.x) pulling = -1; }
+        moves |= pullX.Pulled(holds ? Give(px - fromX, 9) : 0, holds, dt) | pullY.Pulled(holds ? Give(py - fromY, 9) : 0, holds, dt);
+        bool black = liquid.light.tone > .5f;
+        bool gleams = shine.Aim(tracking, px, py, dt) | shine.Step(liquid.light, dt) | (sight.Known() && sight.Step(liquid.light, g_settings.theme, dt));
+        if (black != (liquid.light.tone > .5f)) moves = true;
+        if (!moves && !lively && gleams && section && !drops.empty()) { Look(), Show(false), SetTimer(window, 2, USER_TIMER_MINIMUM, nullptr); return; }
         if (moves || lively) { lively = false; changedAt = now; Show(); return; }
         if (!section) return;
         // nothing moves here: only now and then a look at what is below, oftener while that changes
@@ -326,6 +349,7 @@ class MiniWindow {
                 }
                 int over = ButtonAt(p);
                 if (over != hover) hover = over, Redraw();
+                else SetTimer(window, 2, USER_TIMER_MINIMUM, nullptr);  // the light goes with the pointer
                 return 0;
             }
             case WM_MOUSELEAVE: tracking = false; if (hover >= 0) hover = -1, Redraw(); return 0;
