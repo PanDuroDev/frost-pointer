@@ -900,7 +900,7 @@ class RingMenu {
         if (open && fabsf(down - pillDown) > .3f) pillDown += (down - pillDown) * .3f, dirty = true;
         if (fabsf(level - levelShown) > .002f) levelShown += (level - levelShown) * .35f, dirty = true;
         else levelShown = level;
-        bool lively = dirty || now - openedAt < .75 || (!open && now - closedAt < .36) || now - noteAt < 2 || now - volumeAt < kLoud + .1 || now - labelAt < .2 || pressed >= 0 || (band && now - bandAt < .6) || now - bandGone < .25 || now - editAt < .9 || now - editGone < .6 || now - editBad < 2.4 || now - slideAt < .45 || (now - addedAt > 1.7 && now - addedAt < 1.9);
+        bool lively = dirty || now - openedAt < .75 || (!open && shown) || now - noteAt < 2 || now - volumeAt < kLoud + .1 || now - labelAt < .2 || pressed >= 0 || (band && now - bandAt < .6) || now - bandGone < .25 || now - editAt < .9 || now - editGone < .6 || now - editBad < 2.4 || now - slideAt < .45 || (now - addedAt > 1.7 && now - addedAt < 1.9);
         // a video behind the glass goes on
         if (!lively && open && !waiting && shown && Canvas() && Seen()) {
             if (Again()) return true;

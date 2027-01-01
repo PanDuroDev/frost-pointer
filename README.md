@@ -2,20 +2,36 @@
 
 <div dir="rtl">
 
-مؤشر ماوس أسود بحافة بيضاء مع تأثير حركة، مكتوب بلغة [Blood](https://github.com/anomalyco/blood). هذي **تجربة**: فيها أشكال المؤشر وتأثير الحركة وتأثير الضغط فقط.
+مؤشر ماوس أسود بحافة بيضاء لويندوز 11، مع تأثير حركة، وشاشة تنخفض مكان الضغط، وقائمة دائرية من الزجاج السائل. منطقه ورسم المؤشر مكتوب بلغة [Blood](https://github.com/anomalyco/blood)، وطبقة ويندوز بلغة C++‎.
 
-**التشغيل:** افتح آخر تشغيل ناجح في صفحة Actions، ونزّل `frost-pointer`، وشغّل الملف. ما يحتاج تثبيت. للإغلاق اضغط أيقونته جنب الساعة.
+**التشغيل:** افتح آخر تشغيل ناجح في صفحة Actions، ونزّل `frost-pointer`، وشغّل الملف. ما يحتاج تثبيت. إذا عندك إضافة Frost Dark Pointer في Windhawk، أوقفها أول.
 
-إذا عندك إضافة Frost Dark Pointer في Windhawk، أوقفها أول.
+**القائمة الدائرية:** اضغط Ctrl مع كلك يسار فوق أي برنامج:
+
+- تصوير النافذة أو جزء من الشاشة
+- نسخ نص من الشاشة، والتقاط لون
+- نافذة مصغّرة عائمة
+- تثبيت فوق الكل، تصغير، إغلاق (استمر بالضغط للإغلاق الإجباري)
+- كتم الصوت، وتشغيل الفيديو أو إيقافه
+- مواقعك، في المتصفح وعلى سطح المكتب
+- عجلة الماوس تغيّر صوت البرنامج
+
+**الإعدادات والإغلاق:** من أيقونته جنب الساعة.
+
+البرامج اللي تجيب مؤشراتها الخاصة معها تبقى على مؤشراتها.
 
 </div>
 
-A black mouse pointer with a white edge and motion blur, written in [Blood](https://github.com/anomalyco/blood). This is a trial: the pointer shapes, the motion blur and the press effect only.
+A black mouse pointer with a white edge for Windows 11, with motion blur, a screen that sinks in where it is pressed, and a ring menu of liquid glass. Its logic and the drawing of the pointers are written in [Blood](https://github.com/anomalyco/blood), the Windows side in C++.
+
+Ctrl + left click opens the ring: pictures of a window or an area, text and colours from the screen, a floating window, keep on top, minimise, close, mute, play, your own sites; the wheel changes the volume of the app. The icon next to the clock has the settings. Programs that bring pointers of their own keep those.
 
 - `frost/` – drawing, motion, blur and the pointer logic, with tests. Plain Blood, no access to anything outside.
-- `app/` – the program. `host.c` is the thin layer to Windows.
+- `app/main.blood` – the program. `host.cpp` is what it asks Windows for; every other tool has a file of its own.
 - `shots/` – draws the pointers and the blur into picture files.
-- `tests/live.ps1` – runs the program on GitHub's computer with a real mouse.
+- `tests/live.ps1` – runs the program on GitHub's computer with a real mouse. `tests/tools.cpp` uses every tool of the ring there.
+
+Settings and sites are kept in `%LOCALAPPDATA%\FrostPointer`. Text is recognised on the computer itself; nothing is sent. Only adding a site fetches its small picture, from that site.
 
 Nothing has to be installed to work on it: GitHub builds and tests every push. Blood is pre-alpha, so its version is pinned in `workspace.blood`.
 
