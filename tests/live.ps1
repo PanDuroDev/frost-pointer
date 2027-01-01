@@ -59,8 +59,11 @@ public static class Live {
     // Round and round for some seconds; gives how often the blur was there and how often the pointer was hidden
     public static string Circle(double seconds, double turns, double r, string shot) {
         int seen = 0, blank = 0, n = 0; bool taken = string.IsNullOrEmpty(shot);
-        var w = Stopwatch.StartNew();
         double cx = GetSystemMetrics(0) / 2.0, cy = GetSystemMetrics(1) / 2.0;
+        // the way to the circle does not count
+        Move(cx + r, cy);
+        Thread.Sleep(400);
+        var w = Stopwatch.StartNew();
         while (w.Elapsed.TotalSeconds < seconds) {
             double a = w.Elapsed.TotalSeconds * turns * 2 * Math.PI;
             Move(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
