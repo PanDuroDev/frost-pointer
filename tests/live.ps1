@@ -66,6 +66,26 @@ public static class Live {
             b.Save(file, System.Drawing.Imaging.ImageFormat.Png);
         }
     }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr w, out RECT r);
+    // How evenly the blur follows a fast movement: new pictures in a second, and the longest waits between two of them
+    public static string Even(double seconds, double turns, double r) {
+        double cx = GetSystemMetrics(0) / 2.0, cy = GetSystemMetrics(1) / 2.0, at = 0;
+        var gaps = new System.Collections.Generic.List<double>();
+        IntPtr blur = FindWindowW("FrostPointerBlur", null);
+        RECT was = new RECT(), now;
+        Move(cx + r, cy); Thread.Sleep(300);
+        var w = Stopwatch.StartNew();
+        while (w.Elapsed.TotalSeconds < seconds) {
+            double t = w.Elapsed.TotalSeconds, a = t * turns * 2 * Math.PI;
+            Move(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
+            GetWindowRect(blur, out now);
+            if (now.l != was.l || now.t != was.t || now.r != was.r || now.b != was.b) { if (t > .5) gaps.Add((t - at) * 1000); at = t; was = now; }
+            Thread.Sleep(1);
+        }
+        gaps.Sort();
+        return Math.Round(gaps.Count / (seconds - .5)) + " " + Math.Round(gaps[gaps.Count / 2], 1) + " " + Math.Round(gaps[gaps.Count * 95 / 100], 1) + " " + Math.Round(gaps[gaps.Count - 1], 1);
+    }
     // Round and round for some seconds; gives how often the blur was there and how often the pointer was hidden
     public static string Circle(double seconds, double turns, double r, string shot) {
         int seen = 0, blank = 0, n = 0; bool taken = string.IsNullOrEmpty(shot);
@@ -166,5 +186,20 @@ $guard = Start-Process $Exe -PassThru
 Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $ms = WaitFor 5000 { $guard.HasExited }
 Check 'the pointer also comes back when it is killed' ($ms -ge 0 -and [Live]::Arrow() -eq $before) "$ms ms, $([Live]::Arrow())"
+
+# the longest streak there is
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/FrostPointer" | Out-Null
+Set-Content "$env:LOCALAPPDATA/FrostPointer/settings.ini" "[frost]`r`nblurTime=120`r`nblurStrength=100" -Encoding Unicode
+$guard = Start-Process $Exe -PassThru
+[void](WaitFor 15000 { [Live]::Running() -and [Live]::Arrow() -ne $before })
+Start-Sleep 1
+$child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($guard.Id)" | Where-Object Name -eq (Split-Path $Exe -Leaf)
+$p = Get-Process -Id $child.ProcessId; $c0 = $p.TotalProcessorTime.TotalMilliseconds
+$even = [Live]::Even(4, 3, 320) -split ' '
+$p.Refresh(); $cpu = 100 * ($p.TotalProcessorTime.TotalMilliseconds - $c0) / 4300
+Check 'the longest blur follows evenly' ([double]$even[0] -ge 50 -and [double]$even[2] -lt 34) "$($even[0]) pictures a second; between two: half under $($even[1]) ms, 95 % under $($even[2]) ms, longest $($even[3]) ms; $([math]::Round($cpu,1)) % of one core"
+[Live]::Circle(.5, 3, 320, (Join-Path $Out 'blur-live.png')) | Out-Null
+[Live]::Close(); [void](WaitFor 5000 { $guard.HasExited })
+Remove-Item "$env:LOCALAPPDATA/FrostPointer/settings.ini"
 if ($bad) { Write-Host "$bad failed"; exit 1 }
 Write-Host 'all passed'

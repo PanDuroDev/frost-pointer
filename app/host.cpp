@@ -15,6 +15,7 @@
 #include "mini.hpp"
 #include "ring.hpp"
 #include "menu.hpp"
+#include "panel.hpp"
 #include "tray.hpp"
 
 struct Input {
@@ -25,7 +26,7 @@ struct Input {
 };
 struct Wishes {  // the settings that Blood needs
     double blur_strength, blur_length, blur_speed;
-    int32_t blur, push_screen, press_pointer, transitions;
+    int32_t blur, push_screen, press_pointer, transitions, white;
 };
 
 static constexpr int kIds[] = {32512, 32651, 32650, 32514, 32649, 32513, 32515, 32631, 32648, 32645, 32644, 32642, 32643, 32646, 32516, 32671, 32672};
@@ -93,7 +94,8 @@ static LRESULT CALLBACK HostProc(HWND window, UINT message, WPARAM wp, LPARAM lp
             SetEvent(g_wake);
             break;
         case FP_TRAY:
-            if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) ShowTrayMenu(window);
+            if (LOWORD(lp) == WM_LBUTTONUP) OpenPanel();
+            else if (LOWORD(lp) == WM_RBUTTONUP) ShowTrayMenu(window);
             return 0;
         case WM_CLOSE: Quit(); return 0;
         case WM_ENDSESSION:
@@ -242,6 +244,7 @@ int32_t fp_start() {
 }
 
 void fp_stop() {
+    if (HWND w = g_panel) PostMessageW(w, WM_CLOSE, 0, 0);
     Quit();
     BringAllBack();
     PostThreadMessageW(g_inputThread, WM_QUIT, 0, 0);
@@ -254,7 +257,7 @@ void fp_stop() {
 
 void fp_wishes(Wishes* w) {
     const Settings& s = g_settings;
-    *w = {s.blurStrength, s.blurLength, s.blurSpeed, s.blur, s.pushScreen, s.pressPointer, s.transitions};
+    *w = {s.blurStrength, s.blurLength, s.blurSpeed, s.blur, s.pushScreen, s.pressPointer, s.transitions, s.white};
 }
 
 void fp_poll(Input* in) {
@@ -283,8 +286,8 @@ void fp_poll(Input* in) {
     in->held = held != 0;
     if (g_screenChanged.exchange(false)) g_screen->Close();
     in->menu = MenuOpen();
-    in->reload = g_reload.exchange(false);
-    if (in->reload) g_screen->Close();  // its size may have changed
+    bool wishes = g_wishes.exchange(false);
+    in->reload = g_reload.exchange(false) ? 1 : wishes ? 2 : 0;
     in->quit = g_quit;
     HWND front = nullptr;
     static double panelAt = -10;

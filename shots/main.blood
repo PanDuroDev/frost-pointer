@@ -85,11 +85,11 @@ pub fn main() needs { std.sys.Fs } fails { std.sys.IoError } {
         for k in 0..frost.KINDS {
             let left = half * 540 + 12 + k % 4 * 132
             let top = 8 + k / 4 * 218
-            let big = frost.still(k, 128, 1.0)
+            let big = frost.still(k, 128, 1.0, false)
             sheet.lay(big.pixels, 128, 128, left, top, 1)
-            let small = frost.still(k, 27, 1.0)
+            let small = frost.still(k, 27, 1.0, false)
             sheet.lay(small.pixels, 27, 27, left, top + 140, 2)
-            let held = frost.still(k, 27, frost.PRESSED)
+            let held = frost.still(k, 27, frost.PRESSED, false)
             sheet.lay(held.pixels, 27, 27, left + 66, top + 140, 2)
         }
     }
@@ -98,7 +98,7 @@ pub fn main() needs { std.sys.Fs } fails { std.sys.IoError } {
     // the blur at rising speeds, straight and in a circle, twice as big as it is
     let blur = Sheet.new(1400, 1000)
     let speeds: Vec<f64> = [300.0, 800.0, 2000.0, 5000.0, 12000.0]
-    let sprite = frost.still(frost.ARROW_KIND, 27, 1.0)
+    let sprite = frost.still(frost.ARROW_KIND, 27, 1.0, false)
     let smear = frost.Smear.new()
     for half in 0..2i64 {
         for i in 0..speeds.len() {

@@ -29,6 +29,7 @@ struct Wishes {
     push_screen: i32
     press_pointer: i32
     transitions: i32
+    white: i32
 }
 
 extern service Host {
@@ -62,12 +63,12 @@ const PAST: i64 = 2
 
 fn step_of(press: f64) -> i64 { std.f64.clamp((press * 12.0).round(), -2.0, 12.0).to_i64() + PAST }
 
-fn paint_all(px: i64) -> Pointers {
+fn paint_all(px: i64, white: bool) -> Pointers {
     let up: Vec<frost.Sprite> = []
     let down: Vec<frost.Sprite> = []
     for k in 0..frost.KINDS {
-        up.push(frost.still(k, px, 1.0))
-        down.push(frost.still(k, px, frost.PRESSED))
+        up.push(frost.still(k, px, 1.0, white))
+        down.push(frost.still(k, px, frost.PRESSED, white))
     }
     // painted when they are needed for the first time
     let steps: Vec<frost.Sprite> = []
@@ -84,14 +85,14 @@ fn give_all(p: Pointers) needs { Host } {
 }
 
 fn run() needs { Host } {
-    let pointers = paint_all(Host.pointer_px().to_i64())
-    give_all(pointers)
-    Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0).pixels, 32)
+    Host.tray(frost.still(frost.ARROW_KIND, 32, 1.0, false).pixels, 32)
 
     let io = Input { now: 0.0, x: 0.0, y: 0.0, moved_at: 0.0, dpi: 96.0, held: 0, presses: 0, seen: 0, over_panel: 0, fullscreen: 0, menu: 0, reload: 0, quit: 0 }
     Host.poll(mut io)
-    let wish = Wishes { blur_strength: 0.5, blur_length: frost.SPAN, blur_speed: 16.0, blur: 1, push_screen: 1, press_pointer: 1, transitions: 1 }
+    let wish = Wishes { blur_strength: 0.5, blur_length: frost.SPAN, blur_speed: 16.0, blur: 1, push_screen: 1, press_pointer: 1, transitions: 1, white: 0 }
     Host.wishes(mut wish)
+    let pointers = paint_all(Host.pointer_px().to_i64(), wish.white != 0)
+    give_all(pointers)
     let look = frost.Look.new(wish.transitions != 0)
     let spring = frost.Spring { x: 0.0, v: 0.0 }
     let smear = frost.Smear.new()
@@ -112,10 +113,15 @@ fn run() needs { Host } {
         let now = io.now
         if io.reload != 0 {
             Host.wishes(mut wish)
-            pointers = paint_all(Host.pointer_px().to_i64())
-            give_all(pointers)
-            look = frost.Look.new(wish.transitions != 0)
-            smear = frost.Smear.new()
+            look.soft = wish.transitions != 0
+            // 1: the pointers themselves are others now
+            if io.reload == 1 {
+                pointers = paint_all(Host.pointer_px().to_i64(), wish.white != 0)
+                give_all(pointers)
+                look = frost.Look.new(wish.transitions != 0)
+                smear = frost.Smear.new()
+                given = 9999
+            }
         }
         let idle = now - io.moved_at
 
@@ -181,11 +187,11 @@ fn run() needs { Host } {
                         // only pressed: one of a few sizes
                         let at = (to.kind * STEPS + step).to_u64()
                         if pointers.steps[at].size == 0 {
-                            pointers.steps[at] = frost.still(to.kind, px, 1.0 - (1.0 - frost.PRESSED) * (step - PAST).to_f64() / 12.0)
+                            pointers.steps[at] = frost.still(to.kind, px, 1.0 - (1.0 - frost.PRESSED) * (step - PAST).to_f64() / 12.0, wish.white != 0)
                         }
                         if at != given { give(to.kind, pointers.steps[at]) }
                         now_given = at
-                    } else { give(look.current, frost.compose(px * 2, px, px, px, [from, to], now / 0.8 % 1.0)) }
+                    } else { give(look.current, frost.compose(px * 2, px, px, px, [from, to], now / 0.8 % 1.0, wish.white != 0)) }
                 }
             }
             if turn.act is .Keep { now_given = given }

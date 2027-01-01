@@ -5,7 +5,7 @@
 // Lets the glass of this program stay visible: Windows leaves it out of the picture of the desktop, so it has to lie above it
 static BOOL CALLBACK GlassOnTop(HWND w, LPARAM) {
     DWORD pid = 0, out = 0;
-    if (IsWindowVisible(w) && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId() && GetWindowDisplayAffinity(w, &out) && out && !GetPropW(w, L"FrostHollow"))
+    if (IsWindowVisible(w) && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId() && GetWindowDisplayAffinity(w, &out) && out && !GetPropW(w, L"FrostHollow") && w != g_panelGlass)
         SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
     return TRUE;
 }
@@ -248,7 +248,14 @@ class Screen {
     }
 
     // Whether pressing here would hide a window that is left out of pictures
+    bool Covers(POINT mouse) const {
+        RECT r, both, where{mouse.x - side / 2, mouse.y - side / 2, mouse.x + side / 2, mouse.y + side / 2};
+        HWND w = g_panel;
+        return w && !IsIconic(w) && GetWindowRect(w, &r) && IntersectRect(&both, &r, &where);
+    }
+
     bool Hides(POINT mouse) const {
+        if (Covers(mouse)) return true;
         RECT where{mouse.x - side / 2, mouse.y - side / 2, mouse.x + side / 2, mouse.y + side / 2};
         EnumWindows(FindSecret, (LPARAM)&where);
         return IsRectEmpty(&where);
@@ -256,6 +263,8 @@ class Screen {
 
     // One picture. 0: stop the effect, 1: drawn, 2: it was still right
     int Draw(POINT mouse, float press, double now, HWND blur) {
+        // the settings are left out of the picture and are no window that lies above everything: nothing sinks in there
+        if (Covers(mouse)) return 0;
         if (!copy) return 0;  // the screen has changed meanwhile
         box = {mouse.x - area.left - side / 2, mouse.y - area.top - side / 2, mouse.x - area.left + side / 2, mouse.y - area.top + side / 2};
         bool wide = !IsRectEmpty(&moving);

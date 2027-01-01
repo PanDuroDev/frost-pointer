@@ -440,21 +440,103 @@ int wmain(int count, wchar_t** args) {
     Check("the screen sinks in around the press, and only there", ready && drawn == 40 && near_ > 2000 && away < near_ / 20, std::to_string(near_) + " pixels near, " + std::to_string(away) + " away, " + std::to_string(each) + " ms a picture");
     fp_screen_hide();
 
-    // the settings
+    // the settings: a window that stays while everything in it is used
     PostMessageW(g_host, FP_TRAY, 1, WM_RBUTTONUP);
     HWND menu = nullptr;
     Check("the icon next to the clock has a menu", WaitFor(2000, [&] { return (menu = FindWindowW(L"#32768", nullptr)) && IsWindowVisible(menu); }) >= 0);
-    Sleep(500);
-    Shoot(L"settings");
     Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
     Sleep(300);
-    SaveSetting(L"language", 1);
     Move({700, 300});
-    PostMessageW(g_host, FP_TRAY, 1, WM_RBUTTONUP);
+    PostMessageW(g_host, FP_TRAY, 1, WM_LBUTTONUP);
+    Check("a click on the icon opens the settings", WaitFor(4000, [&] { HWND g = g_panelGlass; return g && IsWindowVisible(g); }) >= 0);
     Sleep(900);
-    Shoot(L"settings-arabic");
-    Key(VK_ESCAPE, true), Key(VK_ESCAPE, false);
-    Sleep(300);
+    HWND panel = g_panel;
+    auto* self = panel ? (Panel*)GetWindowLongPtrW(panel, GWLP_USERDATA) : nullptr;
+    if (self) {
+        auto spot = [&](int id) {
+            RECT r;
+            GetWindowRect(panel, &r);
+            for (auto& s : self->spots) if (s.id == id) return POINT{r.left + (int)((s.x + s.w / 2) * self->scale), r.top + (int)((s.y + s.h / 2) * self->scale)};
+            return POINT{0, 0};
+        };
+        auto option = [&](PCWSTR key) {
+            int id = Panel::kOption;
+            for (auto& g : Pages()[self->page].groups) for (auto& r : g.rows) { if (!wcscmp(r.key, key)) return id; id++; }
+            return 0;
+        };
+        auto still = [&] { return g_panel == panel && IsWindowVisible(g_panelGlass); };
+        Shoot(L"settings-pointer");
+        Click(spot(Panel::kPage + 1)), Move({60, 800}), Sleep(700);
+        Shoot(L"settings-motion");
+        Click(spot(option(L"blur"))), Sleep(300);
+        Check("a switch works and the window stays", still() && !g_settings.blur);
+        Click(spot(option(L"blur"))), Sleep(300);
+        Check("and back", still() && g_settings.blur);
+        for (auto& s : std::vector<Panel::Spot>(self->spots)) if (s.id == option(L"blurTime")) {
+            POINT m = spot(s.id);
+            Move(m), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60);
+            Glide(m, {m.x + 60, m.y});
+            Sleep(250);
+            Shoot(L"settings-pulled");
+            Glide({m.x + 60, m.y}, {m.x + 400, m.y});
+            Mouse(MOUSEEVENTF_LEFTUP), Sleep(300);
+        }
+        Check("a bar can be pulled to its end", still() && Setting(L"blurTime", 0) == 120 && fabsf(g_settings.blurLength - .12f) < .001f, std::to_string(Setting(L"blurTime", 0)));
+        Click(spot(Panel::kPage + 2)), Move({60, 800}), Sleep(700);
+        Shoot(L"settings-press");
+        Click(spot(Panel::kPage + 3)), Move({60, 800}), Sleep(700);
+        Shoot(L"settings-ring");
+        Move(spot(option(L"menuSize")));
+        for (int i = 0; i < 4; i++) Mouse(MOUSEEVENTF_WHEEL, 0, 0, -120), Sleep(120);
+        Sleep(600);
+        Shoot(L"settings-scrolled");
+        Click(spot(option(L"ringHide") * 20 + aColor)), Sleep(300);
+        Check("a button of the ring can be left out", still() && g_settings.ringHide == 1 << aColor, std::to_string(g_settings.ringHide));
+        Click(spot(option(L"ringHide") * 20 + aColor)), Sleep(300);
+        Click(spot(Panel::kPage + 4)), Sleep(500);
+        Click(spot(option(L"theme") * 20 + 1)), Move({60, 800}), Sleep(900);
+        Shoot(L"settings-light");
+        Click(spot(option(L"theme") * 20 + 2)), Sleep(300);
+        Click(spot(option(L"language") * 20 + 1)), Move({60, 800}), Sleep(900);
+        Check("the language changes in the open window", still() && self->ar);
+        Shoot(L"settings-arabic");
+        // moved by its head, over something else
+        RECT r, s;
+        GetWindowRect(panel, &r);
+        POINT head{(r.left + r.right) / 2, r.top + 20};
+        Move(head), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(head, {head.x - 260, head.y - 90}), Mouse(MOUSEEVENTF_LEFTUP), Sleep(400);
+        GetWindowRect(panel, &s);
+        Check("it is moved by its head", s.left == r.left - 260 && s.top == r.top - 90 && s.right - s.left == r.right - r.left, std::to_string(s.left - r.left) + " " + std::to_string(s.top - r.top));
+        Shoot(L"settings-moved");
+        Click(spot(Panel::kZoom)), Sleep(700);
+        GetWindowRect(panel, &s);
+        Check("the green button makes it large", s.right - s.left > 1700);
+        Shoot(L"settings-large");
+        Click(spot(Panel::kZoom)), Sleep(500);
+        GetWindowRect(panel, &s);
+        Check("and small again", s.right - s.left == r.right - r.left);
+        POINT corner{s.right - 2, s.bottom - 2};
+        Move(corner), Mouse(MOUSEEVENTF_LEFTDOWN), Sleep(60), Glide(corner, {corner.x + 120, corner.y + 60}), Mouse(MOUSEEVENTF_LEFTUP), Sleep(300);
+        GetWindowRect(panel, &r);
+        Check("its corner makes it larger", abs((r.right - r.left) - (s.right - s.left) - 120) < 3, std::to_string(r.right - r.left - s.right + s.left));
+        Click(spot(Panel::kDown));
+        Check("the yellow button puts it away", WaitFor(2000, [&] { return IsIconic(panel) && !IsWindowVisible(g_panelGlass); }) >= 0);
+        Sleep(400);
+        PostMessageW(g_host, FP_TRAY, 1, WM_LBUTTONUP);
+        Check("and the icon brings it back", WaitFor(3000, [&] { return !IsIconic(panel) && IsWindowVisible(g_panelGlass); }) >= 0);
+        Sleep(700);
+        double frames = 0;
+        ULONG64 c0, c1;
+        QueryProcessCycleTime(GetCurrentProcess(), &c0);
+        ULONG64 t0 = __rdtsc();
+        Move({60, 800}), Sleep(3000);
+        QueryProcessCycleTime(GetCurrentProcess(), &c1);
+        printf("time  the open settings at rest: %.1f %% of a core\n", 100. * (c1 - c0) / (__rdtsc() - t0));
+        Click(spot(Panel::kShut));
+        Check("the red button closes it", WaitFor(3000, [&] { return !g_panel && !IsWindow(panel); }) >= 0);
+        SaveSetting(L"blurTime", 40), SaveSetting(L"theme", 0);
+    }
+    SaveSetting(L"language", 1);
     SetForegroundWindow(page);
     OpenRing(at);
     Move(ButtonOf(aText));

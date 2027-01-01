@@ -40,7 +40,7 @@ test "the distance is negative inside" {
 }
 
 test "the arrow is black with a white edge" {
-    let s = still(ARROW_KIND, 128, 1.0)
+    let s = still(ARROW_KIND, 128, 1.0, false)
     assert s.size == 128
     assert alpha(s, 50, 50) == 255 && grey(s, 50, 50) == 0
     assert alpha(s, 22, 50) == 255 && grey(s, 22, 50) > 200
@@ -49,7 +49,7 @@ test "the arrow is black with a white edge" {
 
 test "every pointer is there and its colours never exceed its opacity" {
     for k in 0..KINDS {
-        let s = still(k, 27, 1.0)
+        let s = still(k, 27, 1.0, false)
         let most: u8 = 0
         for i in 0..s.size * s.size {
             assert s.pixels[i * 4] <= s.pixels[i * 4 + 3]
@@ -94,7 +94,7 @@ test "a jump over a pause is no movement" {
 }
 
 test "the streak lies behind the pointer and the buffers are clean again" {
-    let sprite = still(ARROW_KIND, 27, 1.0)
+    let sprite = still(ARROW_KIND, 27, 1.0, false)
     let smear = Smear.new()
     let path: Vec<Sample> = []
     recent(run_right(4000.0, 10.0), Sample { x: 1000.0, y: 500.0, t: 10.0 }, SPAN, mut path)
@@ -113,7 +113,7 @@ test "the streak lies behind the pointer and the buffers are clean again" {
 }
 
 test "without ease the blur is just the pointer" {
-    let sprite = still(ARROW_KIND, 27, 1.0)
+    let sprite = still(ARROW_KIND, 27, 1.0, false)
     let smear = Smear.new()
     let f = smear.draw(sprite, 0, [Sample { x: 100.0, y: 100.0, t: 1.0 }], 0.0, 0.5)
     assert f.x == 100 - sprite.hot_x && f.y == 100 - sprite.hot_y

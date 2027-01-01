@@ -103,7 +103,7 @@ test "after stopping it only gets shorter and is gone soon" (seed: u64, mut t: s
 
 test "the streak is made of exactly one pointer" (seed: u64, mut t: std.Tape) {
     // without making it denser, spreading must neither lose nor add anything
-    let sprite = still(ARROW_KIND, 27, 1.0)
+    let sprite = still(ARROW_KIND, 27, 1.0, false)
     let smear = Smear.new()
     let r = part(mut t, 60.0, 400.0)
     let path: Vec<Sample> = []

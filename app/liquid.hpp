@@ -129,7 +129,7 @@ class Watcher {
     HANDLE wake = nullptr, thread = nullptr;
     std::atomic<bool> quit = false;
     POINT at{};
-    int size = 0;
+    int size = 0, tall = 0;
     unsigned turn = 0;
     bool on = false, always = false, changed = false;
     std::vector<BYTE> picture;
@@ -143,30 +143,30 @@ class Watcher {
         HBITMAP section = nullptr;
         HGDIOBJ old = nullptr;
         BYTE* bits = nullptr;
-        int have = 0;
+        int have = 0, high = 0;
         unsigned done = 0;
         int quiet = 0;
         while (!quit) {
             AcquireSRWLockShared(&lock);
             POINT p = at;
-            int n = size;
+            int n = size, m = tall;
             unsigned t = turn;
             bool work = on && n > 0 && (always || done != t);
             ReleaseSRWLockShared(&lock);
             if (!work) { WaitForSingleObject(wake, INFINITE); continue; }
-            if (n != have) {
+            if (n != have || m != high) {
                 BITMAPINFO bi{};
-                bi.bmiHeader = {sizeof(BITMAPINFOHEADER), n, -n, 1, 32, BI_RGB};
+                bi.bmiHeader = {sizeof(BITMAPINFOHEADER), n, -m, 1, 32, BI_RGB};
                 if (section) SelectObject(memory, old), DeleteObject(section);
                 section = CreateDIBSection(memory, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
                 old = section ? SelectObject(memory, section) : nullptr;
-                have = section ? n : 0;
+                have = section ? n : 0, high = m;
             }
             HDC screen = GetDC(nullptr);
-            bool ok = section && BitBlt(memory, 0, 0, n, n, screen, p.x, p.y, SRCCOPY);
+            bool ok = section && BitBlt(memory, 0, 0, n, m, screen, p.x, p.y, SRCCOPY);
             ReleaseDC(nullptr, screen);
             GdiFlush();
-            size_t bytes = (size_t)n * n * 4;
+            size_t bytes = (size_t)n * m * 4;
             AcquireSRWLockExclusive(&lock);
             if (ok && turn == t && (picture.size() != bytes || memcmp(picture.data(), bits, bytes))) picture.assign(bits, bits + bytes), changed = true, quiet = 0;
             else quiet++;
@@ -192,11 +192,12 @@ class Watcher {
         if (wake) thread = CreateThread(nullptr, 0, Run, this, 0, nullptr);
     }
 
-    void Ask(POINT p, int n, bool goOn) {
+    void Ask(POINT p, int n, bool goOn, int m = 0) {
+        if (!m) m = n;
         if (!thread) return;
         AcquireSRWLockExclusive(&lock);
-        bool same = on && at.x == p.x && at.y == p.y && size == n;
-        if (!same) at = p, size = n, on = true, always = goOn, changed = false, picture.clear(), turn++;
+        bool same = on && at.x == p.x && at.y == p.y && size == n && tall == m;
+        if (!same) at = p, size = n, tall = m, on = true, always = goOn, changed = false, picture.clear(), turn++;
         ReleaseSRWLockExclusive(&lock);
         if (!same) SetEvent(wake);
     }
