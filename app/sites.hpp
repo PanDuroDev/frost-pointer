@@ -51,7 +51,7 @@ static bool SaveSites(const std::vector<Site>& sites) {
 }
 
 static std::wstring IconFile(const std::wstring& host) {
-    std::wstring path = Folder();
+    std::wstring path = DataFolder();
     if (path.empty()) return {};
     unsigned long long hash = 14695981039346656037ull;
     for (WCHAR c : host) hash = (hash ^ towlower(c)) * 1099511628211ull;

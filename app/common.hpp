@@ -20,6 +20,11 @@
 #include <urlmon.h>
 #include <wincodec.h>
 
+// Windows' headers take these words for themselves
+#undef small
+#undef near
+#undef far
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -67,7 +72,7 @@ struct Settings {
 } g_settings;
 
 // Where the settings, the sites and their pictures are kept
-static std::wstring Folder() {
+static std::wstring DataFolder() {
     PWSTR local = nullptr;
     std::wstring path;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) path = std::wstring(local) + L"\\FrostPointer";
@@ -77,7 +82,7 @@ static std::wstring Folder() {
 }
 
 static const std::wstring& SettingsFile() {
-    static const std::wstring file = Folder() + L"\\settings.ini";
+    static const std::wstring file = DataFolder() + L"\\settings.ini";
     return file;
 }
 
@@ -106,7 +111,7 @@ static void LoadSettings() {
 
 // The sites, one in every line. text stays ended with a zero
 static void ReadSites(std::vector<WCHAR>& text) {
-    HANDLE file = CreateFileW((Folder() + L"\\sites.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE file = CreateFileW((DataFolder() + L"\\sites.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     DWORD got = 0;
     if (file == INVALID_HANDLE_VALUE) return;
     if (!ReadFile(file, text.data(), (DWORD)((text.size() - 1) * sizeof(WCHAR)), &got, nullptr)) got = 0;
@@ -115,7 +120,7 @@ static void ReadSites(std::vector<WCHAR>& text) {
 }
 
 static bool WriteSites(const std::wstring& all) {
-    HANDLE file = CreateFileW((Folder() + L"\\sites.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    HANDLE file = CreateFileW((DataFolder() + L"\\sites.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     DWORD size = (DWORD)(all.size() * sizeof(WCHAR)), wrote = 0;
     bool ok = WriteFile(file, all.data(), size, &wrote, nullptr) && wrote == size;
