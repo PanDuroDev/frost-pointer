@@ -55,6 +55,18 @@ jobs:
         shell: powershell
         timeout-minutes: 5
         run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
+      - name: Look for black boxes
+        if: success() || failure()
+        timeout-minutes: 4
+        run: |
+          clang++ -std=c++20 -O2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/black.cpp -o out/black.exe -luser32 -lgdi32 -ld3d11 -ldxgi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Process out/frost-pointer.exe
+          Start-Sleep 4
+          out/black.exe pictures
+          $code = $LASTEXITCODE
+          Get-Process frost-pointer -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit $code
       - name: Build the Windows test harness
         if: success() || failure()
         timeout-minutes: 8
