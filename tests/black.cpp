@@ -73,6 +73,11 @@ static void Save(const char* name, const BYTE* px, size_t pitch, int w, int h) {
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     puts("looking for black boxes");
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode, mode.dmPelsWidth = 1920, mode.dmPelsHeight = 1080, mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    printf("screen size: %ld\n", ChangeDisplaySettingsW(&mode, 0));
+    Sleep(2500);
+    if (GetSystemMetrics(0) < 1800) { puts("FAIL  the screen is too small"); return 1; }
     WNDCLASSW c{};
     c.lpfnWndProc = Page, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"BlackPage";
     RegisterClassW(&c);
