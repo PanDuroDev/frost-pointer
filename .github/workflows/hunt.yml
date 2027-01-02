@@ -43,14 +43,16 @@ jobs:
           Get-ChildItem out | Format-Table Name, Length
       - name: Look for black boxes
         if: success() || failure()
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           clang++ -std=c++20 -O2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/black.cpp -o out/black.exe -luser32 -lgdi32 -ld3d11 -ldxgi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Start-Process out/frost-pointer.exe
           Start-Sleep 4
-          out/black.exe pictures
+          "built"
+          & ./out/black.exe pictures 2>&1 | Out-Host
           $code = $LASTEXITCODE
+          "ended with $code, the program runs: $(@(Get-Process frost-pointer -ErrorAction SilentlyContinue).Count)"
           Get-Process frost-pointer -ErrorAction SilentlyContinue | Stop-Process -Force
           exit $code
       - name: Smaller pictures

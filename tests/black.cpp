@@ -71,6 +71,8 @@ static void Save(const char* name, const BYTE* px, size_t pitch, int w, int h) {
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    puts("looking for black boxes");
     WNDCLASSW c{};
     c.lpfnWndProc = Page, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"BlackPage";
     RegisterClassW(&c);
@@ -86,6 +88,7 @@ int main(int argc, char** argv) {
     for (UINT i = 0; !some && factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) == S_OK; i++) adapter->EnumOutputs(0, &some);
     if (!some) { puts("FAIL  no screen"); return 1; }
     some.As(&output);
+    puts("found the screen");
     D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
     ComPtr<IDXGIOutputDuplication> copy;
     ComPtr<ID3D11Texture2D> read;
@@ -98,6 +101,7 @@ int main(int argc, char** argv) {
     BYTE* bits = nullptr;
     SelectObject(dc, CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0));
 
+    printf("ready, %d x %d, bits %d, texture %d\n", W, H, bits != nullptr, read != nullptr);
     const char* names[] = {"short movements", "movements with the button down", "clicks", "clicks, read anew each time", "round and round", "fast movements of every size", "at rest after a movement",
                            "short movements on a busy computer", "clicks on a busy computer", "fast movements on a busy computer", "clicks while moving on a busy computer"};
     int bad = 0;
