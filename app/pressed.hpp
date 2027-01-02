@@ -111,18 +111,47 @@ class Screen {
         return true;
     }
 
+    // All of the desktop at once. The first picture of a duplication is usually black: Windows only fills in what changes from then
+    // on. So the whole is taken the old way, which shows it as it is, and after that only the changes
+    bool TakeAll() {
+        int w = area.right - area.left, h = area.bottom - area.top;
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        HDC all = GetDC(nullptr), dc = CreateCompatibleDC(all);
+        HBITMAP map = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        HGDIOBJ was = map ? SelectObject(dc, map) : nullptr;
+        bool got = map && BitBlt(dc, 0, 0, w, h, all, area.left, area.top, SRCCOPY);
+        GdiFlush();
+        if (got) {
+            std::lock_guard hold(gpu->lock);
+            gpu->context->UpdateSubresource(picture.Get(), 0, nullptr, bits, w * 4, 0);
+        }
+        if (was) SelectObject(dc, was);
+        if (map) DeleteObject(map);
+        DeleteDC(dc), ReleaseDC(nullptr, all);
+        return got;
+    }
+
     // Brings the picture of the desktop up to date. S_FALSE: nothing has changed
     HRESULT Fetch(UINT wait) {
         DXGI_OUTDUPL_FRAME_INFO info;
         ComPtr<IDXGIResource> resource;
         HRESULT hr = copy->AcquireNextFrame(wait, &info, &resource);
+        if (!havePicture) {
+            // from here on the changes are counted
+            if (SUCCEEDED(hr)) copy->ReleaseFrame();
+            else if (hr != DXGI_ERROR_WAIT_TIMEOUT) return hr;
+            havePicture = TakeAll();
+            return havePicture ? S_OK : E_FAIL;
+        }
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) return S_FALSE;
         if (FAILED(hr)) return hr;
-        bool fresh = info.LastPresentTime.QuadPart != 0 || !havePicture;
+        bool fresh = info.LastPresentTime.QuadPart != 0, whole = false;
         ComPtr<ID3D11Texture2D> texture;
         if (fresh && SUCCEEDED(resource.As(&texture))) {
             UINT got = 0, moved = 0;
-            bool parts = havePicture && info.TotalMetadataBufferSize;
+            bool parts = info.TotalMetadataBufferSize;
             if (parts) {
                 changes.resize(std::max<size_t>(changes.size(), info.TotalMetadataBufferSize));
                 parts = SUCCEEDED(copy->GetFrameMoveRects((UINT)changes.size(), (DXGI_OUTDUPL_MOVE_RECT*)changes.data(), &moved));
@@ -138,10 +167,10 @@ class Screen {
                 parts = SUCCEEDED(copy->GetFrameDirtyRects((UINT)changes.size(), (RECT*)changes.data(), &got));
                 for (UINT i = 0; parts && i < got / sizeof(RECT); i++) take(((RECT*)changes.data())[i]);
             }
-            if (!parts) gpu->context->CopyResource(picture.Get(), texture.Get());
-            havePicture = true;
+            whole = !parts;
         }
         copy->ReleaseFrame();
+        if (whole && !TakeAll()) return E_FAIL;
         return fresh ? S_OK : S_FALSE;
     }
 
@@ -269,10 +298,11 @@ class Screen {
         box = {mouse.x - area.left - side / 2, mouse.y - area.top - side / 2, mouse.x - area.left + side / 2, mouse.y - area.top + side / 2};
         bool wide = !IsRectEmpty(&moving);
         Follow(mouse, now);
-        HRESULT hr = Fetch(havePicture ? 0 : 60);
+        HRESULT hr = Fetch(0);
         if (hr == DXGI_ERROR_ACCESS_LOST) {
             copy.Reset();
-            if (SUCCEEDED(hr = output->DuplicateOutput(gpu->device.Get(), &copy))) hr = Fetch(60);
+            havePicture = false;
+            if (SUCCEEDED(hr = output->DuplicateOutput(gpu->device.Get(), &copy))) hr = Fetch(0);
         }
         if (FAILED(hr)) return Fail(L"Picture of the desktop", hr, now);
         if (!havePicture) return 0;
@@ -292,6 +322,8 @@ class Screen {
             raise = pid != GetCurrentProcessId() || !GetWindowDisplayAffinity(above, &out) || !out;
         }
         if (raise) {
+            // not before its picture is there: else the last one is seen for a moment, or none
+            if (!visible) comp->WaitForCommitCompletion();
             constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags);
             EnumWindows(GlassOnTop, 0);

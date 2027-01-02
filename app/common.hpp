@@ -186,7 +186,7 @@ static HWND g_host;
 static HICON g_icon;
 static std::atomic<HWND> g_panel, g_panelGlass;  // the settings, and the glass that shows them
 
-#define FP_VERSION L"1.4.0"
+#define FP_VERSION L"1.4.1"
 static std::atomic<int> g_held, g_presses;
 static std::atomic<double> g_movedAt;
 static SRWLOCK g_pathLock = SRWLOCK_INIT;

@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches-ignore: [black, black-*]
+    branches-ignore: [black]
   workflow_dispatch:
 
 permissions:

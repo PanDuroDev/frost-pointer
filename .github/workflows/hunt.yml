@@ -2,7 +2,7 @@ name: hunt
 
 on:
   push:
-    branches: [black, black-*]
+    branches: [black, fix141]
   workflow_dispatch:
 
 permissions:

@@ -62,7 +62,8 @@ public static class Live {
         GetCursorInfo(ref c);
         return "flags " + c.flags + (c.cursor == LoadCursorW(IntPtr.Zero, (IntPtr)32512) ? " arrow" : " other");
     }
-    public static bool Blur() { return IsWindowVisible(FindWindowW("FrostPointerBlur", null)); }
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr GetPropW(IntPtr w, string name);
+    public static bool Blur() { IntPtr w = FindWindowW("FrostPointerBlur", null); return IsWindowVisible(w) && GetPropW(w, "FrostSeen") != IntPtr.Zero; }
     public static bool Running() { return FindWindowW("FrostPointerHost", null) != IntPtr.Zero; }
     public static void Close() { PostMessageW(FindWindowW("FrostPointerHost", null), 0x10, IntPtr.Zero, IntPtr.Zero); }
     public static void Shot(string file) {

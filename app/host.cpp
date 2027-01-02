@@ -252,6 +252,8 @@ int32_t fp_guard() {
 }
 
 // 1: everything is ready
+static bool g_blurSeen;  // something is on the window of the blur
+
 int32_t fp_start() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -339,6 +341,8 @@ void fp_poll(Input* in) {
     bool off = EffectsOff();
     in->paused = off;
     in->fullscreen = full || off;
+    // nobody is there, or something fills the screen: then the window of the blur goes too
+    if (!g_blurSeen && (in->fullscreen || now - g_movedAt > 15) && IsWindowVisible(g_blur)) ShowWindow(g_blur, SW_HIDE);
     if (off) in->over_panel = 1, in->presses = in->held = 0;
     CURSORINFO ci{};
     ci.cbSize = sizeof ci;
@@ -396,15 +400,24 @@ void fp_tray(const uint8_t* pixels, size_t length, int32_t size) {
     Tray(NIM_ADD);
 }
 
+// The window of the blur keeps its size and stays there between two movements, seen through: when it gets a new size or comes back, Windows
+// has to make a new surface for it, and a busy computer may show that before there is anything on it
+static void BlurSeen(bool seen) {
+    if (g_blurSeen == seen) return;
+    g_blurSeen = seen;
+    if (seen) SetPropW(g_blur, L"FrostSeen", (HANDLE)1);
+    else RemovePropW(g_blur, L"FrostSeen");
+}
+
 // Shows the blur, w x h pixels, packed
 int32_t fp_show(const uint8_t* pixels, size_t length, int32_t x, int32_t y, int32_t w, int32_t h) {
     static HDC dc;
     static HBITMAP bitmap;
     static BYTE* bits;
-    static int width, height;
+    static int width, height, wasW, wasH;
     if (w <= 0 || h <= 0 || length < (size_t)w * h * 4) return 0;
     if (w > width || h > height) {
-        int nw = std::max(width, (w + 127) & ~127), nh = std::max(height, (h + 127) & ~127);
+        int nw = std::max({width, (w + 255) & ~255, 512}), nh = std::max({height, (h + 255) & ~255, 512});
         BITMAPINFO bi{};
         bi.bmiHeader = {sizeof(BITMAPINFOHEADER), nw, -nh, 1, 32, BI_RGB};
         if (!dc) dc = CreateCompatibleDC(nullptr);
@@ -413,18 +426,36 @@ int32_t fp_show(const uint8_t* pixels, size_t length, int32_t x, int32_t y, int3
         if (!next) return 0;
         SelectObject(dc, next);
         if (bitmap) DeleteObject(bitmap);
-        bitmap = next, bits = fresh, width = nw, height = nh;
+        bitmap = next, bits = fresh, width = nw, height = nh, wasW = nw, wasH = nh;
     }
-    for (int i = 0; i < h; i++) memcpy(bits + (size_t)i * width * 4, pixels + (size_t)i * w * 4, (size_t)w * 4);
+    GdiFlush();
+    // and nothing is left of the last one
+    for (int i = 0; i < std::max(h, wasH); i++) {
+        BYTE* row = bits + (size_t)i * width * 4;
+        int has = i < h ? w : 0;
+        if (has) memcpy(row, pixels + (size_t)i * w * 4, (size_t)w * 4);
+        if (i < wasH && wasW > has) memset(row + (size_t)has * 4, 0, (size_t)(wasW - has) * 4);
+    }
+    RECT changed{0, 0, std::max(w, wasW), std::max(h, wasH)};
+    wasW = w, wasH = h;
+    bool there = IsWindowVisible(g_blur);
+    if (!there) changed = {0, 0, width, height};
     POINT to{x, y}, corner{0, 0};
-    SIZE size{w, h};
+    SIZE size{width, height};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    if (!UpdateLayeredWindow(g_blur, nullptr, &to, &size, dc, &corner, 0, &blend, ULW_ALPHA)) return 0;
-    if (!IsWindowVisible(g_blur)) SetWindowPos(g_blur, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    UPDATELAYEREDWINDOWINFO info{sizeof info, nullptr, &to, &size, dc, &corner, 0, &blend, ULW_ALPHA, &changed};
+    if (!UpdateLayeredWindowIndirect(g_blur, &info)) return 0;
+    // above everything that has opened since the last movement
+    if (!there || !g_blurSeen) SetWindowPos(g_blur, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    BlurSeen(true);
     return 1;
 }
 
-void fp_hide() { ShowWindow(g_blur, SW_HIDE); }
+void fp_hide() {
+    BLENDFUNCTION none{AC_SRC_OVER, 0, 0, AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(g_blur, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &none, ULW_ALPHA)) ShowWindow(g_blur, SW_HIDE);
+    BlurSeen(false);
+}
 
 // The screen that sinks in. 1 when it can be shown where the pointer is. press: somebody presses there now
 int32_t fp_screen_ready(int32_t press) {

@@ -310,6 +310,33 @@ int wmain(int count, wchar_t** args) {
     HWND page = nullptr;
     WaitFor(5000, [&] { return (page = FindWindowW(L"TestPage", nullptr)) != nullptr; });
     Check("this layer starts", page && fp_start());
+    {
+        // the picture the hollow is drawn from, taken anew while nothing on the screen changes, as after a rest
+        Sleep(1500);
+        Screen s;
+        RECT r;
+        GetWindowRect(page, &r);
+        int black = 0, white = 0;
+        for (int turn = 0; turn < 6; turn++) {
+            s.Pause();
+            if (!s.Ready(MonitorFromWindow(page, MONITOR_DEFAULTTONEAREST), Now()) || FAILED(s.Fetch(0))) { black = -1; break; }
+            s.Fetch(20);
+            D3D11_TEXTURE2D_DESC td;
+            s.picture->GetDesc(&td);
+            td.Usage = D3D11_USAGE_STAGING, td.BindFlags = 0, td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Texture2D> read;
+            s.gpu->device->CreateTexture2D(&td, nullptr, &read);
+            std::lock_guard hold(s.gpu->lock);
+            s.gpu->context->CopyResource(read.Get(), s.picture.Get());
+            D3D11_MAPPED_SUBRESOURCE map;
+            if (FAILED(s.gpu->context->Map(read.Get(), 0, D3D11_MAP_READ, 0, &map))) { black = -1; break; }
+            DWORD at = *(DWORD*)((BYTE*)map.pData + (size_t)(r.top + 590) * map.RowPitch + (size_t)(r.left + 300) * 4) & 0xFFFFFF;
+            black += at == 0, white += at == 0xFFFFFF;
+            s.gpu->context->Unmap(read.Get(), 0);
+        }
+        s.Close();
+        Check("the picture for the pressed screen is never black", black == 0 && white == 6, std::to_string(black) + " black, " + std::to_string(white) + " right, of 6");
+    }
     SetForegroundWindow(page);
     WaitFor(5000, [] { return g_ring && g_menuWindow; });
     Sleep(1500);
