@@ -2,6 +2,7 @@ name: build
 
 on:
   push:
+    branches-ignore: [black, black-*]
   workflow_dispatch:
 
 permissions:
@@ -57,7 +58,7 @@ jobs:
         run: ./tests/live.ps1 -Exe (Resolve-Path out/frost-pointer.exe).Path -Out (Join-Path $PWD pictures)
       - name: Look for black boxes
         if: success() || failure()
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           clang++ -std=c++20 -O2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -w tests/black.cpp -o out/black.exe -luser32 -lgdi32 -ld3d11 -ldxgi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

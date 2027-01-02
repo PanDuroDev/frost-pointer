@@ -1,13 +1,16 @@
 // Looks at every picture of the desktop while the real program draws its blur and lets the screen sink in, and counts the pictures with a
 // black box in them. Both windows are left out of pictures; when Windows paints one black instead, the hollow, which is drawn from such a
 // picture, is black as well. Only for GitHub's computers: it moves the mouse
+#define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #include <vector>
 using Microsoft::WRL::ComPtr;
 
@@ -95,20 +98,44 @@ int main(int argc, char** argv) {
     BYTE* bits = nullptr;
     SelectObject(dc, CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0));
 
-    const char* names[] = {"short movements", "movements with the button down", "clicks", "clicks, read anew each time", "round and round"};
+    const char* names[] = {"short movements", "movements with the button down", "clicks", "clicks, read anew each time", "round and round", "fast movements of every size", "at rest after a movement",
+                           "short movements on a busy computer", "clicks on a busy computer", "fast movements on a busy computer", "clicks while moving on a busy computer"};
     int bad = 0;
-    for (int part = 0; part < 5; part++) {
+    for (int round = 0; round < 11; round++) {
+        // the computer has more to do than it can, and the graphics too
+        int part = round == 7 ? 0 : round == 8 ? 2 : round == 9 ? 5 : round == 10 ? 1 : round;
+        std::atomic<bool> enough{round < 7};
+        std::vector<std::thread> load;
+        if (!enough) {
+            for (unsigned i = 0; i < std::thread::hardware_concurrency() * 2; i++) load.emplace_back([&] { volatile double v = 1; while (!enough) v = v * 1.0000001 + 1; });
+            load.emplace_back([&] {
+                ComPtr<ID3D11Device> d;
+                ComPtr<ID3D11DeviceContext> c;
+                if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &c))) return;
+                D3D11_TEXTURE2D_DESC big{4096, 4096, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+                ComPtr<ID3D11Texture2D> a, b;
+                d->CreateTexture2D(&big, nullptr, &a), d->CreateTexture2D(&big, nullptr, &b);
+                while (!enough) { for (int i = 0; i < 4; i++) c->CopyResource(a.Get(), b.Get()); c->Flush(); Sleep(1); }
+            });
+        }
         int pictures = 0, black = 0, shots = 0, shotBlack = 0, firsts = 0, firstBlack = 0, firstOld = 0, said = 0;
         double from = Now(), turn = 0, x = 900, y = 500, shotAt = 0;
         int step = -1;
         copy.Reset();
-        while (Now() - from < 14) {
+        double lasts = part == 5 ? 30 : part == 6 ? 24 : 12;
+        while (Now() - from < lasts) {
             MSG m;
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
             double t = Now() - from, beat = part == 2 || part == 3 ? .5 : .45;
             int now = (int)(t / beat);
             double into = t - now * beat;
             if (part == 4) Mouse(MOUSEEVENTF_MOVE, 900 + 300 * cos(t * 13), 500 + 300 * sin(t * 13));
+            else if (part == 5) {
+                // hardly two strokes alike, so that the blur changes its size all the time
+                double wide = 80 + 620 * fabs(sin(t * .37)), high = 30 + 330 * fabs(sin(t * .53)), pace = 8 + 9 * fabs(sin(t * .21));
+                if (fmod(t, 2.3) < 1.9) Mouse(MOUSEEVENTF_MOVE, 900 + wide * cos(t * pace), 500 + high * sin(t * pace * 1.3));
+            }
+            else if (part == 6) { if (t < .5) Mouse(MOUSEEVENTF_MOVE, 900 + 300 * cos(t * 13), 500 + 300 * sin(t * 13)); }
             else if (part < 2) {
                 // away, and a rest: the blur comes and goes
                 if (now != step) Button(part == 1);
@@ -128,9 +155,9 @@ int main(int argc, char** argv) {
                 int n = Black(px, pitch, w);
                 if (n < 40) return false;
                 if (said++ < 4) {
-                    printf("      %s: %s, %.2f s, %ld %ld %ld x %ld, button %d\n", names[part], how, into, w.left, w.top, w.right - w.left + 4, w.bottom - w.top + 4, g_down);
+                    printf("      %s: %s, %.2f s, %ld %ld %ld x %ld, button %d\n", names[round], how, into, w.left, w.top, w.right - w.left + 4, w.bottom - w.top + 4, g_down);
                     char name[260];
-                    sprintf(name, "%s/black-%d-%d.bmp", argc > 1 ? argv[1] : ".", part, said);
+                    sprintf(name, "%s/black-%d-%d.bmp", argc > 1 ? argv[1] : ".", round, said);
                     if (said < 3) Save(name, px, pitch, W, H);
                 }
                 return true;
@@ -161,8 +188,10 @@ int main(int argc, char** argv) {
             }
         }
         Button(false);
+        enough = true;
+        for (auto& t : load) t.join();
         bad += black + shotBlack;
-        printf("%s  no black box: %s  (%d of %d pictures, %d of %d screenshots; of %d first pictures %d black, %d without a time)\n", black + shotBlack ? "FAIL" : "ok  ", names[part], black, pictures, shotBlack, shots, firsts, firstBlack, firstOld);
+        printf("%s  no black box: %s  (%d of %d pictures, %d of %d screenshots; of %d first pictures %d black, %d without a time)\n", black + shotBlack ? "FAIL" : "ok  ", names[round], black, pictures, shotBlack, shots, firsts, firstBlack, firstOld);
         fflush(stdout);
         Sleep(500);
     }
